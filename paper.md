@@ -65,7 +65,7 @@ bibliography: paper.bib
 
 # Summary
 
-Variable number tandem repeats (VNTRs) are genomic regions in which a sequence motif is repeated in tandem a variable number of times across individuals. Large VNTRs, repeat units spanning hundreds to thousands of base pairs, are a substantial source of structural variation in the human genome and have been linked to complex traits and diseases [@mukamel2021]. Because repeat units in these VNTRs can be more than 35 times the length of the standard 150-bp short sequencing reads, large VNTRs cannot be genotyped by conventional variant-calling approaches. Furthermore, accurate copy number estimation from short-read whole-genome sequencing (WGS) remains challenging. A well-characterized example is the Kringle IV type-2 (KIV-2) VNTR within the LPA gene, which is the primary genetic determinant of lipoprotein(a) [Lp(a)] concentration [@utermann1987; @mukamel2021]. Lp(a) is a causal and highly heritable ($\text{h}^2 >70\%$) atherosclerotic cardiovascular disease (ASCVD) risk factor elevated in an estimated 1.5 billion people globally [@reyes2022lipoprotein]. Both Lp(a) concentrations and effect of LPA genetic variants vary substantially across ancestry groups, underscoring the importance of ancestry-aware genetic analyses and risk prediction [@tsimikas2017; @kronenberg2022; @nordestgaard2010]. The KIV-2 repeat unit spans ~5.5 kb, with individuals carrying 1–40 copies per haplotype, and KIV-2 copy number is inversely correlated with Lp(a) concentration [@utermann1987; @clarke2009; @kamstrup2010; @mukamel2021]. Accurate estimation of KIV-2 copy number therefore has important implications for genetic studies of Lp(a) and cardiovascular disease, including analyses of ancestry-related variation and genetic risk [@mukamel2021; @kronenberg2022]. While this VNTR serves as a region of great interest, prior work has been focused on custom pipelines that are difficult to apply in modern environments, limiting applications by the broader field.
+Variable number tandem repeats (VNTRs) are genomic regions in which a sequence motif is repeated in tandem a variable number of times across individuals. Large VNTRs, repeat units spanning hundreds to thousands of base pairs, are a substantial source of structural variation in the human genome and have been linked to complex traits and diseases [@mukamel2021]. Because repeat units in these VNTRs can be more than 35 times the length of the standard 150-bp short sequencing reads, large VNTRs cannot be genotyped by conventional variant-calling approaches. Furthermore, accurate copy number estimation from short-read whole-genome sequencing (WGS) remains challenging. A well-characterized example is the Kringle IV type-2 (KIV-2) VNTR within the LPA gene, which is the primary genetic determinant of lipoprotein(a) [Lp(a)] concentration [@utermann1987; @mukamel2021]. Lp(a) is a causal and highly heritable (\(\text{h}^2 >70\\%\)) atherosclerotic cardiovascular disease (ASCVD) risk factor elevated in an estimated 1.5 billion people globally [@reyes2022lipoprotein]. Both Lp(a) concentrations and effect of LPA genetic variants vary substantially across ancestry groups, underscoring the importance of ancestry-aware genetic analyses and risk prediction [@tsimikas2017; @kronenberg2022; @nordestgaard2010]. The KIV-2 repeat unit spans ~5.5 kb, with individuals carrying 1–40 copies per haplotype, and KIV-2 copy number is inversely correlated with Lp(a) concentration [@utermann1987; @clarke2009; @kamstrup2010; @mukamel2021]. Accurate estimation of KIV-2 copy number therefore has important implications for genetic studies of Lp(a) and cardiovascular disease, including analyses of ancestry-related variation and genetic risk [@mukamel2021; @kronenberg2022]. While this VNTR serves as a region of great interest, prior work has been focused on custom pipelines that are difficult to apply in modern environments, limiting applications by the broader field.
 
 **GRiD** (**G**enomic **R**epeat **i**nference from **D**epth) is an open-source Python pipeline that addresses this methodological gap. GRiD estimates diploid and haplotype-resolved VNTR copy number from short-read WGS data. GRiD combines read-depth normalization, read depth profile-matched nearest-neighbor estimation, and identity-by-descent (IBD)-based haplotype inference [@hujoel2026]. Although GRiD was developed and tested on the LPA KIV-2 locus, its core framework is locus-agnostic and applicable to any large VNTR with sufficient sample size. The pipeline is designed to be accessible to researchers without extensive bioinformatics expertise.
 
@@ -83,19 +83,18 @@ Several mature software packages exist for genotyping tandem repeats from short-
 
 GRiD integrates approaches from prior work for estimating large VNTR copy number from short-read sequencing [@mukamel2021; @hujoel2026]. It provides a configurable, end-to-end workflow for estimating both diploid and haplotype-resolved large VNTR copy numbers from short-read whole-genome sequencing data at cohort scale. The pipeline is designed to be accessible to researchers without extensive bioinformatics expertise. 
 
-GRiD is implemented in Python ($\geq$ 3.8) and follows a modular architecture organized into seven sequential pipeline steps, each implemented as an independent utility module under `grid/utils/`. The pipeline is orchestrated by `grid/pipeline.py` and driven by a user-supplied YAML configuration file, which specifies file paths, genomic coordinates, per-step parameters, and which steps to execute. The command-line interface is implemented with Click [@click] and provides an entry point: `grid wgs` for whole-genome sequencing data.
+GRiD is primarily implemented in Python (\(\geq\) 3.8) and follows a modular architecture organized into seven sequential pipeline steps. Python utility modules under `grid/utils/` implement and orchestrate the workflow, while the coverage-normalization and nearest-neighbor steps use compiled C++ executables (`normalize_mosdepth` and `find_neighbors`, respectively). The pipeline is orchestrated by `grid/pipeline.py` and driven by a user-supplied YAML configuration file, which specifies file paths, genomic coordinates, per-step parameters, and which steps to execute. The command-line interface is implemented with Click [@click] and provides an entry point: `grid wgs` for whole-genome sequencing data.
 
 The Whole Genome Sequencing pipeline proceeds as follows:
 
 1. **Index verification / creation**: Ensures CRAM/BAM index files (`.crai`/`.bai`) exist for all input samples, creating them with `samtools` [@li2009] if needed.
 2. **Read counting**: Counts properly paired reads in the target VNTR region using pysam [@pysam], filtering by mapping quality and SAM flags.
 3. **Coverage estimation**: Runs mosdepth [@pedersen2018] across the genome in binned mode to produce per-sample depth profiles.
-4. **Coverage normalization**: Normalizes coverage within individuals (by sample mean depth) and across individuals (by a z-score transformation), then filters to high-variance regions enriched for VNTR signal.
-5. **Nearest-neighbor identification**: Uses scikit-learn [@pedregosa2011] to compute Euclidean distances in normalized depth space and identify the top-N genomically similar neighbors per individual, providing a cohort-matched reference for CNV normalization.
+4. **Coverage normalization**: Calls the compiled C++ executable `normalize_mosdepth` to normalize coverage within individuals (by sample mean depth) and across individuals (by a z-score transformation), then filter to high-variance regions enriched for VNTR signal.
+5. **Nearest-neighbor identification**: Calls the compiled C++ executable `find_neighbors` to compute nearest neighbors in normalized depth space and identify the top-N genomically similar neighbors per individual, providing a cohort-matched reference for CNV normalization.
 6. **Diploid copy number estimation**: Computes per-exon diploid copy number for each individual by normalizing their read counts relative to their nearest neighbors' read counts, accounting for sample-specific sequencing depth.
 7. **Haplotype inference**: Applies an IBD-based iterative phasing algorithm [@hujoel2026] that uses haplotype-matched neighbors to decompose diploid copy number estimates into haplotype-specific contributions.
-
-All multi-sample steps are parallelized using Python's `concurrent.futures.ThreadPoolExecutor`, and progress is reported via the Rich terminal library [@rich]. Configuration validation at pipeline startup provides early, informative error messages before any compute-intensive steps run.
+Python orchestrates the pipeline and parallelizes applicable multi-sample tasks using `concurrent.futures.ThreadPoolExecutor`. The coverage-normalization and nearest-neighbor steps are delegated to the compiled C++ executables `normalize_mosdepth` and `find_neighbors`. Progress is reported via the Rich terminal library [@rich], and configuration validation at pipeline startup provides early, informative error messages before compute-intensive steps run.
 
 # Research impact statement
 
@@ -108,51 +107,50 @@ GRiD provides a reproducible, open-source implementation of a previously custom 
 The mathematical framework implemented in GRiD follows previously published methods. Coverage estimation, normalization, and diploid copy-number estimation follow Mukamel et al. [@mukamel2021], while haplotype-specific copy-number inference follows Hujoel et al. [@hujoel2026]. The equations below describe their implementation within GRiD; detailed methodological derivations and justification are provided in the original publications.
 
 **Coverage estimation.** Following Mukamel et al. [@mukamel2021, Supplemental Materials, Section 2], weighted mean depth across the VNTR region from mosdepth [@pedersen2018] bins is computed as:
-
-$$
+\[
 \text{Coverage} =
 \left\lfloor
 100 \cdot
 \frac{
-\sum_{i \in R} \left( \bar{C}_i \cdot \bigl( \min(e, r_{i,e}) - \max(s, r_{i,s}) \bigr) \right)
+\sum\_{i \in R} \left( \bar{C}\_i \cdot \bigl( \min(e, r\_{i,e}) - \max(s, r\_{i,s}) \bigr) \right)
 }{
-\sum_{i \in R} \bigl( \min(e, r_{i,e}) - \max(s, r_{i,s}) \bigr)
+\sum\_{i \in R} \bigl( \min(e, r\_{i,e}) - \max(s, r\_{i,s}) \bigr)
 }
 \right\rceil
-$$
+\]
+where \(R\) is the set of bins overlapping the region \([s,e]\), \(\bar{C}\_i\) is the mean depth of bin \(i\), and \(r\_{i,s}\) and \(r\_{i,e}\) are the bin boundaries.
 
-where $R$ is the set of bins overlapping the region $[s,e]$, $\bar{C}_i$ is the mean depth of bin $i$, and $r_{i,s}$ and $r_{i,e}$ are the bin boundaries.
+**Normalization.** Following Mukamel et al. [@mukamel2021, Supplemental Materials, Section 2], let \(D \in \mathbb{R}^{N \times M}\) be the depth matrix for \(N\) individuals across \(M\) genomic bins. Within-individual normalization gives \(D^{(1)}\_{ij} = D\_{ij} / \bar{D}\_i\), where \(\bar{D}\_i\) is the individual mean. Across-individual normalization then yields:
+\[
 
-**Normalization.** Following Mukamel et al. [@mukamel2021, Supplemental Materials, Section 2], let $D \in \mathbb{R}^{N \times M}$ be the depth matrix for $N$ individuals across $M$ genomic bins. Within-individual normalization gives $D^{(1)}_{ij} = D_{ij} / \bar{D}_i$, where $\bar{D}_i$ is the individual mean. Across-individual normalization then yields:
+D^{\mathrm{norm}}\_{ij} =
 
-$$
-D^{\mathrm{norm}}_{ij} =
-\frac{D^{(1)}_{ij} - \mu_j}{\sqrt{\mu_j}}
-$$
+\frac{D^{(1)}\_{ij} - \mu_j}{\sqrt{\mu_j}}
 
-where $\mu_j$ is the population mean of $D^{(1)}_{\cdot j}$. Regions are filtered by a variance ratio $\sigma_j^2 / \mu_j$, and the top fraction of high-variance regions are retained for neighbor computation.
+\]
+where \(\mu_j\) is the population mean of \(D^{(1)}\_{\cdot j}\). Regions are filtered by a variance ratio \(\sigma_j^2 / \mu_j\), and the top fraction of high-variance regions are retained for neighbor computation.
 
-**Neighbor-normalized diploid copy number.** GRiD uses the coverage-profile normalization approach described by Mukamel et al. [@mukamel2021, Supplementary Text, Section 2]. For each individual, VNTR read depth is normalized relative to a set of samples with similar genome-wide coverage profiles. GRiD identifies these reference samples using nearest-neighbor search in the normalized depth space, implemented with scikit-learn [@pedregosa2011]. The resulting diploid copy-number estimate for individual $i$ is:
+**Neighbor-normalized diploid copy number.** GRiD uses the coverage-profile normalization approach described by Mukamel et al. [@mukamel2021, Supplementary Text, Section 2]. For each individual, VNTR read depth is normalized relative to a set of samples with similar genome-wide coverage profiles. GRiD identifies these reference samples using the compiled C++ executable `find_neighbors` to perform nearest-neighbor search in normalized depth space. The resulting diploid copy-number estimate for individual \(i\) is:
+\[
 
-$$
-\widehat{\mathrm{dipCN}}_i =
+\widehat{\mathrm{dipCN}}\_i =
+
 \frac{r_i/s_i}
-{\frac{1}{|N_i|}\sum_{j \in N_i} r_j/s_j}
-$$
 
-where $N_i$ is the set of nearest-neighbor samples for individual $i$, and $r_i/s_i$ represents the individual's VNTR read count normalized by sequencing depth.
+{\frac{1}{|N_i|}\sum\_{j \in N_i} r_j/s_j}
+
+\]
+where \(N_i\) is the set of nearest-neighbor samples for individual \(i\), and \(r_i/s_i\) represents the individual's VNTR read count normalized by sequencing depth.
 
 **Haplotype inference.** Haplotype-specific copy-number inference follows the iterative phasing approach described by Hujoel et al. [@hujoel2026, Supplemental Materials, Section 5.3]. In this framework, diploid VNTR copy-number estimates are partitioned between an individual’s two haplotypes using information from IBD-matched haplotypes, with haplotype-specific estimates updated iteratively. GRiD formalizes this procedure as:
-
-$$
-h_{i,k}^{(t+1)} =
-\widehat{\mathrm{dipCN}}_i
+\[
+h\_{i,k}^{(t+1)} =
+\widehat{\mathrm{dipCN}}\_i
 \cdot
-\frac{\bar{h}_{N_{i,k}}^{(t)}}
-{\bar{h}_{N_{i,1}}^{(t)} + \bar{h}_{N_{i,2}}^{(t)}}
-$$
-
-where $h_{i,k}^{(t)}$ is the estimated copy number of haplotype $k$ for individual $i$ at iteration $t$, and $\bar{h}{N{i,k}}^{(t)}$ is the mean haplotype copy number among IBD-matched reference haplotypes on haplotype $k$. At each iteration, the relative copy numbers of the IBD-matched haplotypes determine how the individual's diploid estimate is allocated between its two haplotypes. The estimates are then updated iteratively until convergence.
+\frac{\bar{h}\_{N\_{i,k}}^{(t)}}
+{\bar{h}\_{N\_{i,1}}^{(t)} + \bar{h}\_{N\_{i,2}}^{(t)}}
+\]
+where \(h\_{i,k}^{(t)}\) is the estimated copy number of haplotype \(k\) for individual \(i\) at iteration \(t\), and \(\bar{h}{N{i,k}}^{(t)}\) is the mean haplotype copy number among IBD-matched reference haplotypes on haplotype \(k\). At each iteration, the relative copy numbers of the IBD-matched haplotypes determine how the individual's diploid estimate is allocated between its two haplotypes. The estimates are then updated iteratively until convergence.
 
 # AI Usage Disclosure
 
