@@ -48,6 +48,15 @@ Run the full WGS pipeline:
 grid wgs my_config.yaml
 ```
 
+Run the whole-exome (WES) pipeline instead:
+
+```bash
+grid wes my_config.yaml
+grid wes my_config.yaml --check-only   # diagnose existing outputs without recomputing
+```
+
+`grid wes` uses the same steps but masks the target window out of the depth-scale and neighbor bins, requires control bins from outside the target (exome capture bins on other chromosomes), checks that every step wrote its output, and QA-checks the diploid estimates before haplotype inference. An optional `wes:` section tunes these guards; see [`examples/wes/`](https://github.com/caterer-z-t/GRiD/tree/main/examples/wes) for the 1000 Genomes exome scripts.
+
 See [`grid/example_config.yaml`](https://github.com/caterer-z-t/GRiD/tree/main/grid/example_config.yaml) for a fully annotated configuration reference.
 
 ---

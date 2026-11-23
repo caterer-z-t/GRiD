@@ -1,0 +1,590 @@
+# In[0]: Imports
+"""
+Whole-exome sequencing (WES) pipeline.
+
+This orchestrator reuses the same compute steps as the WGS pipeline
+(count_reads -> mosdepth -> normalize -> neighbors -> diploid -> haploid) but
+adds the guard rails that exome data needs. ``grid.pipeline.run_wgs_pipeline``
+is intentionally left untouched.
+
+Why a separate pipeline
+-----------------------
+The depth scale of each sample and the nearest-neighbor search are both built
+from the mosdepth 1 kb bins that survive the ``min_depth``/``max_depth`` filter
+in ``normalize_mosdepth``. Those bins must be **independent of the copy number
+being measured**:
+
+* In WGS the flanking, single-copy bins inside the target window satisfy this,
+  because the KIV-2 repeat bins sit far above ``max_depth`` and are filtered
+  out.
+* In WES, capture only covers exons, so there are no single-copy flanking
+  bins. The bins that survive the filter are the target's own exon bins. The
+  scale then equals the target read count, and the neighbors are matched on
+  the target's own depth profile. The diploid estimate collapses to ~1 for
+  every sample and carries no copy-number signal.
+
+The WES pipeline therefore (1) always masks the target window out of the
+normalization bins, (2) requires control bins from outside the target (e.g.
+exome capture bins on other chromosomes), (3) verifies that every step really
+produced its output instead of silently continuing on stale or missing files,
+and (4) reports QA statistics so a collapsed result is flagged immediately.
+"""
+
+from __future__ import annotations
+
+import copy
+import warnings
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from .utils.utils import log, open_maybe_gz
+
+# In[1]: Settings
+WES_DEFAULTS = {
+    # Always add the target window to the normalization mask (recommended).
+    "exclude_target_from_normalization": True,
+    # Bases added on each side of the target window when masking.
+    "mask_padding_bp": 1000,
+    # Run the control-bin diagnostics before normalization.
+    "diagnostics": True,
+    # Number of samples (first N rows of the mosdepth matrix) used by diagnostics.
+    "diagnostics_samples": 25,
+    # Minimum control bins (outside the target) that must survive the depth filter.
+    "min_control_bins": 300,
+    # Minimum high-variance bins that must remain after normalization.
+    "min_variable_bins": 30,
+    # Warn if fewer neighbors than this are requested.
+    "min_neighbors": 100,
+    # Warn if the diploid estimates have a coefficient of variation below this.
+    "min_expected_cv": 0.10,
+    # Fail (instead of warn) when a hard check does not pass.
+    "strict": True,
+}
+
+_TARGET_MASK_NAME = "WES_TARGET"
+
+
+def _wes_settings(config: dict) -> dict:
+    settings = dict(WES_DEFAULTS)
+    settings.update(config.get("wes") or {})
+    return settings
+
+
+# In[2]: Paths used by each step (mirrors the defaults in grid.utils.*)
+def _paths(config: dict) -> dict:
+    output_dir = Path(config.get("output_dir", "."))
+    file_type = config.get("output_file_type", "txt")
+    mosdepth = config.get("mosdepth", {}) or {}
+    norm = mosdepth.get("normalize", {}) or {}
+    nbrs = mosdepth.get("neighbors", {}) or {}
+
+    work_dir = Path(mosdepth.get("work_dir", output_dir / "mosdepth"))
+    example_bed = mosdepth.get("example_bed")
+    zmax = float(nbrs.get("zmax", 2.0))
+
+    return {
+        "output_dir": output_dir,
+        "counts": output_dir
+        / f"{(config.get('count_reads') or {}).get('output_file_prefix', 'read_counts')}.{file_type}",
+        "mosdepth_gz": output_dir
+        / f"{mosdepth.get('output_file_prefix', 'mosdepth_results')}.{file_type}.gz",
+        "example_bed": Path(example_bed) if example_bed else work_dir / "example.regions.bed.gz",
+        "normalized": output_dir / f"{norm.get('output_file_prefix', 'ID_scale_zdepths')}.txt.gz",
+        "neighbors": output_dir
+        / f"{nbrs.get('output_file_prefix', 'ID_scale_neighbors')}.zMax{zmax:g}.txt.gz",
+        "diploid": output_dir
+        / f"{(config.get('compute_diploid_genotypes') or {}).get('output_file_prefix', 'diploid_genotypes')}.txt",
+        "haploid": output_dir
+        / f"{(config.get('compute_haploid_genotypes') or {}).get('output_file_prefix', 'haploid_genotypes')}.{file_type}",
+        "wes_mask": output_dir / "wes_normalization_mask.bed",
+    }
+
+
+# In[3]: Target window mask
+def build_wes_mask(config: dict, out_path: Path, pad: int = 1000) -> Path:
+    """
+    Write the repeat-mask file handed to ``normalize_mosdepth``.
+
+    It is the user's repeat mask (if any) plus the target window. The target
+    line is written **first**: the C++ mask reader stops parsing at a malformed
+    chrX/chrY line, so anything appended at the end of a mask that contains sex
+    chromosome entries could be silently dropped.
+    """
+    chrom = config["chrom"]
+    start = int(config["start_bp"])
+    end = int(config["end_bp"])
+    lo = max(0, start - pad)
+    hi = end + pad
+
+    norm = (config.get("mosdepth", {}) or {}).get("normalize", {}) or {}
+    user_mask = norm.get("repeat_mask_file")
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w") as out:
+        out.write(f"{chrom} {lo} {hi} {_TARGET_MASK_NAME} {hi - lo}\n")
+        if user_mask and Path(user_mask).exists():
+            text = Path(user_mask).read_text()
+            if text:
+                out.write(text if text.endswith("\n") else text + "\n")
+    return out_path
+
+
+# In[4]: Control-bin diagnostics
+def _chrom_to_int(name: str) -> int | None:
+    c = name[3:] if name.startswith("chr") else name
+    if len(c) <= 2:
+        try:
+            value = int(c)
+        except ValueError:
+            return None
+        if 1 <= value <= 22:
+            return value
+    return None
+
+
+def _read_bin_index(example_bed: Path):
+    """Autosomal bin coordinates, in the column order ``mosdepth.py`` writes."""
+    chroms, starts, ends = [], [], []
+    with open_maybe_gz(example_bed) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            chrom = _chrom_to_int(parts[0])
+            if chrom is None:
+                continue
+            chroms.append(chrom)
+            starts.append(int(parts[1]))
+            ends.append(int(parts[2]))
+    return (
+        np.array(chroms, dtype=np.int16),
+        np.array(starts, dtype=np.int64),
+        np.array(ends, dtype=np.int64),
+    )
+
+
+def _read_mask_intervals(path) -> list[tuple[int, int, int]]:
+    intervals = []
+    if not path or not Path(path).exists():
+        return intervals
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            chrom = _chrom_to_int(parts[0])
+            if chrom is None:
+                continue
+            try:
+                intervals.append((chrom, int(parts[1]), int(parts[2])))
+            except ValueError:
+                continue
+    return intervals
+
+
+def _mask_bins(chroms, starts, intervals) -> np.ndarray:
+    """Boolean array: True where a bin is masked (same rule as the C++ code)."""
+    masked = np.zeros(len(chroms), dtype=bool)
+    if not intervals:
+        return masked
+    kb = starts // 1000
+    for chrom in {c for c, _, _ in intervals}:
+        in_chrom = chroms == chrom
+        if not in_chrom.any():
+            continue
+        max_kb = max(int(kb[in_chrom].max()), max(e // 1000 for c, _, e in intervals if c == chrom))
+        flag = np.zeros(max_kb + 2, dtype=bool)
+        for c, s, e in intervals:
+            if c == chrom:
+                flag[s // 1000 : e // 1000 + 1] = True
+        masked[in_chrom] = flag[kb[in_chrom]]
+    return masked
+
+
+def _read_mean_depths(combined_gz: Path, n_samples: int):
+    """Mean bin depth (x0.01 undone) over the first ``n_samples`` rows."""
+    total = None
+    used = 0
+    with open_maybe_gz(combined_gz) as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(None, 1)
+            if len(parts) < 2:
+                continue
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                try:
+                    row = np.fromstring(parts[1], dtype=np.int64, sep=" ")
+                except Exception:
+                    row = np.array(parts[1].split(), dtype=np.int64)
+            if total is None:
+                total = np.zeros(len(row), dtype=np.float64)
+            if len(row) != len(total):
+                continue
+            total += row
+            used += 1
+            if used >= n_samples:
+                break
+    if total is None or used == 0:
+        raise ValueError(f"No usable rows in {combined_gz}")
+    return total / used * 0.01, used
+
+
+_DEPTH_EDGES = [0.5, 1, 5, 10, 30, 100]
+
+
+def diagnose_control_bins(config: dict, console=None) -> dict | None:
+    """
+    Report which mosdepth bins ``normalize_mosdepth`` will use for the depth
+    scale and neighbor search, with and without the target window masked.
+
+    Approximate: uses the first ``wes.diagnostics_samples`` rows of the
+    combined mosdepth matrix rather than the full cohort mean.
+    """
+    settings = _wes_settings(config)
+    paths = _paths(config)
+    norm = (config.get("mosdepth", {}) or {}).get("normalize", {}) or {}
+    min_depth = float(norm.get("min_depth", 20.0))
+    max_depth = float(norm.get("max_depth", 100.0))
+    pad = int(settings["mask_padding_bp"])
+
+    for key in ("mosdepth_gz", "example_bed"):
+        if not paths[key].exists():
+            log(console, f"WES diagnostics skipped: {paths[key]} not found.", style="warning")
+            return None
+
+    chroms, starts, ends = _read_bin_index(paths["example_bed"])
+    mean_depth, used = _read_mean_depths(paths["mosdepth_gz"], int(settings["diagnostics_samples"]))
+    if len(mean_depth) != len(chroms):
+        log(
+            console,
+            f"WES diagnostics: {len(mean_depth)} columns in {paths['mosdepth_gz'].name} but "
+            f"{len(chroms)} bins in {paths['example_bed'].name}; cannot map bins to coordinates.",
+            style="danger",
+        )
+        return None
+
+    t_chrom = _chrom_to_int(str(config["chrom"]))
+    t_start = int(config["start_bp"]) - pad
+    t_end = int(config["end_bp"]) + pad
+    in_target = (chroms == t_chrom) & (starts < t_end) & (ends > t_start)
+
+    in_range = (mean_depth >= min_depth) & (mean_depth <= max_depth)
+    user_mask_file = norm.get("repeat_mask_file")
+    user_intervals = _read_mask_intervals(user_mask_file)
+    masked_user = _mask_bins(chroms, starts, user_intervals)
+    masked_wes = masked_user | in_target
+
+    as_configured = in_range & ~masked_user
+    wes = in_range & ~masked_wes
+
+    outside = ~in_target
+    hist = {}
+    edges = [0.0] + _DEPTH_EDGES + [np.inf]
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        label = f"[{lo:g}, {hi:g})" if np.isfinite(hi) else f">= {lo:g}"
+        hist[label] = int(
+            ((mean_depth >= lo) & (mean_depth < hi) & outside & (mean_depth > 0)).sum()
+        )
+
+    per_chrom = {int(c): int((wes & (chroms == c)).sum()) for c in np.unique(chroms[wes])}
+    stats = {
+        "samples_used": used,
+        "n_bins": int(len(chroms)),
+        "min_depth": min_depth,
+        "max_depth": max_depth,
+        "extracted_as_configured": int(as_configured.sum()),
+        "extracted_as_configured_in_target": int((as_configured & in_target).sum()),
+        "extracted_wes": int(wes.sum()),
+        "extracted_wes_in_target": int((wes & in_target).sum()),
+        "control_bins": int(wes.sum()),
+        "control_bins_per_chrom": per_chrom,
+        "depth_histogram_outside_target": hist,
+    }
+    _report_diagnostics(stats, config, console)
+    return stats
+
+
+def _report_diagnostics(stats: dict, config: dict, console=None) -> None:
+    log(console, "── WES normalization-bin diagnostics ──", style="info")
+    log(
+        console,
+        f"  Bins kept by min_depth={stats['min_depth']:g}/max_depth={stats['max_depth']:g} "
+        f"(first {stats['samples_used']} samples, {stats['n_bins']:,} autosomal bins):",
+        style="info",
+    )
+    conf = stats["extracted_as_configured"]
+    conf_t = stats["extracted_as_configured_in_target"]
+    log(
+        console,
+        f"    with the repeat mask as configured : {conf} bins, "
+        f"{conf_t} inside the target window {config['chrom']}:{config['start_bp']}-{config['end_bp']}",
+        style="info",
+    )
+    log(
+        console,
+        f"    with the target window also masked : {stats['control_bins']} control bins",
+        style="info",
+    )
+    if conf and conf_t / conf > 0.5:
+        log(
+            console,
+            f"  {conf_t}/{conf} bins used for the depth scale / neighbors lie INSIDE the target. "
+            "The scale then tracks the very copy number being estimated and the diploid "
+            "result collapses toward 1. This is the expected failure when exome data is run "
+            "without control regions.",
+            style="warning",
+        )
+    if stats["control_bins_per_chrom"]:
+        parts = ", ".join(
+            f"chr{c}: {n}" for c, n in sorted(stats["control_bins_per_chrom"].items())
+        )
+        log(console, f"    control bins per chromosome: {parts}", style="info")
+    log(console, "    cohort-mean depth of bins outside the target window:", style="info")
+    for label, count in stats["depth_histogram_outside_target"].items():
+        log(console, f"      {label:>14}: {count}", style="info")
+
+
+# In[5]: Output QA
+def summarize_diploid(path: Path) -> dict | None:
+    """Summary of the diploid output file ("ID value" per line, NA allowed)."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    values, n_na = [], 0
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            try:
+                values.append(float(parts[1]))
+            except ValueError:
+                n_na += 1
+    arr = np.array(values, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if arr.size == 0:
+        return {"n": 0, "n_na": n_na, "mean": float("nan"), "sd": float("nan"), "cv": float("nan")}
+    mean = float(arr.mean())
+    sd = float(arr.std(ddof=1)) if arr.size > 1 else 0.0
+    return {
+        "n": int(arr.size),
+        "n_na": n_na,
+        "mean": mean,
+        "sd": sd,
+        "cv": sd / mean if mean else float("nan"),
+    }
+
+
+def _report_diploid(stats: dict | None, settings: dict, console=None) -> bool:
+    """Log QA for the diploid estimates. Returns True if they look healthy."""
+    if stats is None:
+        log(console, "WES QA: diploid output not found.", style="warning")
+        return False
+    log(
+        console,
+        f"WES QA: diploid estimates n={stats['n']} NA={stats['n_na']} "
+        f"mean={stats['mean']:.3f} sd={stats['sd']:.3f} CV={stats['cv']:.3f}",
+        style="info",
+    )
+    healthy = True
+    total = stats["n"] + stats["n_na"]
+    if total and stats["n_na"] / total > 0.05:
+        log(console, f"WES QA: {stats['n_na']}/{total} samples are NA.", style="warning")
+        healthy = False
+    if not (stats["cv"] >= settings["min_expected_cv"]):
+        log(
+            console,
+            f"WES QA: diploid CV {stats['cv']:.3f} is below {settings['min_expected_cv']:g}. "
+            "KIV-2 copy number varies by tens of percent across people, so near-constant "
+            "estimates mean the normalization divided out the signal. Check the "
+            "control-bin diagnostics above.",
+            style="warning",
+        )
+        healthy = False
+    return healthy
+
+
+# In[6]: Step helpers
+def _discard(path: Path) -> None:
+    Path(path).unlink(missing_ok=True)
+
+
+def _require(path: Path, step: str) -> None:
+    if not Path(path).exists():
+        raise RuntimeError(
+            f"WES step '{step}' did not produce {path}. See the messages above for the cause."
+        )
+
+
+def _read_normalized_header(path: Path) -> tuple[int, int]:
+    """(n_samples, n_variable_bins) from the first line of the normalized file."""
+    with open_maybe_gz(path) as f:
+        first = f.readline().split("\t", 2)
+    return int(first[0]), int(first[1])
+
+
+def _load_config(config, console):
+    if not config:
+        raise ValueError("Config file is required for running the WES pipeline.")
+    with open(config, "r") as f:
+        return yaml.safe_load(f)
+
+
+def _prepare_config(cfg: dict) -> dict:
+    """Copy of the config with the WES wiring made explicit."""
+    cfg = copy.deepcopy(cfg)
+    cfg.setdefault("output_file_type", "txt")
+    mosdepth = cfg.setdefault("mosdepth", {})
+    mosdepth.setdefault("output_file_prefix", "mosdepth_results")
+    mosdepth.setdefault("normalize", {})
+    mosdepth.setdefault("neighbors", {})
+    # grid.utils.count_reads has no default prefix (it would write "None.txt").
+    if isinstance(cfg.get("count_reads"), dict):
+        cfg["count_reads"].setdefault("output_file_prefix", "read_counts")
+    mosdepth["gc_normalize"] = {"run": False}
+    return cfg
+
+
+# In[7]: WES Pipeline
+def run_wes_pipeline(console=False, config=None, check_only: bool = False, **args):
+    """
+    Run the exome pipeline.
+
+    Args:
+        console: rich console (or falsy for plain print).
+        config: path to the YAML config (same schema as the WGS config plus an
+            optional ``wes:`` section, see ``WES_DEFAULTS``).
+        check_only: do not run any compute step. Only run the control-bin
+            diagnostics and the diploid QA on existing outputs.
+    """
+    raw = _load_config(config, console)
+    if ((raw.get("mosdepth") or {}).get("gc_normalize") or {}).get("run"):
+        log(console, "mosdepth.gc_normalize is ignored by the WES pipeline.", style="warning")
+
+    cfg = _prepare_config(raw)
+    settings = _wes_settings(cfg)
+    paths = _paths(cfg)
+    strict = bool(settings["strict"])
+
+    # ── Check-only mode ───────────────────────────────────────────────────
+    if check_only:
+        diagnose_control_bins(cfg, console)
+        _report_diploid(summarize_diploid(paths["diploid"]), settings, console)
+        return
+
+    paths["output_dir"].mkdir(parents=True, exist_ok=True)
+
+    # ── Step 1/2: index ───────────────────────────────────────────────────
+    index_cfg = cfg.get("index") or {}
+    if index_cfg.get("run") is False:
+        from .utils.utils import check_index
+
+        check_index(cfg, console)
+    elif index_cfg.get("run") is True:
+        from .utils.utils import create_index
+
+        create_index(cfg, console)
+
+    # ── Step 3: read counts ───────────────────────────────────────────────
+    if (cfg.get("count_reads") or {}).get("run") is True:
+        from .utils.count_reads import count_reads
+
+        count_reads(cfg, console)
+        _require(paths["counts"], "count_reads")
+
+    # ── Step 4: mosdepth ──────────────────────────────────────────────────
+    if cfg["mosdepth"].get("run") is True:
+        from .utils.mosdepth import compute_mosdepth
+
+        compute_mosdepth(cfg, console)
+        _require(paths["mosdepth_gz"], "mosdepth")
+
+    # ── Step 5: control-bin diagnostics + normalization ───────────────────
+    norm_cfg = cfg["mosdepth"]["normalize"]
+    neighbors_n = int(cfg["mosdepth"]["neighbors"].get("num_neighbors", 500))
+    if neighbors_n < int(settings["min_neighbors"]):
+        log(
+            console,
+            f"neighbors.num_neighbors={neighbors_n} is small for exome data (the diploid "
+            f"estimate divides by the mean of these neighbors, so each one adds noise). "
+            f"Use >= {settings['min_neighbors']}.",
+            style="warning",
+        )
+
+    if norm_cfg.get("run") is True:
+        if settings["exclude_target_from_normalization"]:
+            mask = build_wes_mask(cfg, paths["wes_mask"], int(settings["mask_padding_bp"]))
+            norm_cfg["repeat_mask_file"] = str(mask)
+            log(console, f"WES mask (target window + repeat mask): {mask}", style="info")
+
+        if settings["diagnostics"]:
+            stats = diagnose_control_bins(cfg, console)
+            if stats is not None and stats["control_bins"] < int(settings["min_control_bins"]):
+                msg = (
+                    f"Only {stats['control_bins']} control bins outside the target survive "
+                    f"min_depth/max_depth (need >= {settings['min_control_bins']}). Exome depth "
+                    "scaling and neighbor matching need reads from outside the target "
+                    "window: include control regions in the CRAMs (see "
+                    "examples/wes/01-prep-data-wes.sh) and/or adjust normalize.min_depth / "
+                    "max_depth using the depth histogram above."
+                )
+                if strict:
+                    raise RuntimeError(msg)
+                log(console, msg, style="warning")
+
+        _discard(paths["normalized"])
+        from .utils.normalize_mosdepth import normalize_mosdepth
+
+        normalize_mosdepth(cfg, console)
+        _require(paths["normalized"], "normalize_mosdepth")
+        n_samples, n_variable = _read_normalized_header(paths["normalized"])
+        log(
+            console, f"Normalized {n_samples} samples over {n_variable} variable bins", style="info"
+        )
+        if n_variable < int(settings["min_variable_bins"]):
+            msg = (
+                f"Only {n_variable} high-variance bins remain for the neighbor search "
+                f"(need >= {settings['min_variable_bins']})."
+            )
+            if strict:
+                raise RuntimeError(msg)
+            log(console, msg, style="warning")
+
+    # ── Step 6: neighbors ─────────────────────────────────────────────────
+    if cfg["mosdepth"]["neighbors"].get("run") is True:
+        _discard(paths["neighbors"])
+        from .utils.find_neighbors import find_neighbors
+
+        find_neighbors(cfg, console)
+        _require(paths["neighbors"], "find_neighbors")
+
+    # ── Step 7: diploid ───────────────────────────────────────────────────
+    if (cfg.get("compute_diploid_genotypes") or {}).get("run") is True:
+        _discard(paths["diploid"])
+        from .utils.compute_dipcn import compute_diploid_genotypes
+
+        compute_diploid_genotypes(cfg, console)
+        _require(paths["diploid"], "compute_diploid_genotypes")
+        healthy = _report_diploid(summarize_diploid(paths["diploid"]), settings, console)
+        if not healthy and strict:
+            log(
+                console,
+                "Diploid estimates failed QA; skipping haploid inference. Set wes.strict: false "
+                "to continue anyway.",
+                style="danger",
+            )
+            raise RuntimeError("WES diploid QA failed")
+
+    # ── Step 8: haploid ───────────────────────────────────────────────────
+    if (cfg.get("compute_haploid_genotypes") or {}).get("run") is True:
+        _discard(paths["haploid"])
+        from .utils.hi_inference import hi_inference
+
+        hi_inference(cfg, console)
+        _require(paths["haploid"], "hi_inference")

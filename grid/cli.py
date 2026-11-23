@@ -93,25 +93,35 @@ def WGS(config):
 
 
 # In[3]: Whole Exome VNTR Copy Number Estimation Command
-# @cli.command()
-# @click.argument('config', type=click.Path(exists=True))
-# def  WES(config):
-#     """
-#     Whole Exome Sequencing (WES) pipeline for estimating LPA KIV-2 copy numbers.
+@cli.command()
+@click.argument("config", type=click.Path(exists=True))
+@click.option(
+    "--check-only",
+    is_flag=True,
+    help="Run only the normalization-bin diagnostics and diploid QA on existing outputs.",
+)
+def WES(config, check_only):
+    """
+    Whole Exome Sequencing (WES) pipeline for estimating LPA KIV-2 copy numbers.
 
-#     Args:
-#         config: Path to YAML configuration file specifying input CRAMs, reference genome, and pipeline
+    Unlike the WGS pipeline, this masks the target window out of the depth-scale and
+    neighbor bins, requires control bins from outside the target, verifies each step's
+    output, and reports QA on the diploid estimates.
 
-#     Returns:
-#         Haplotype KIV-2 copy number estimates for each sample in the input CRAMs, saved to an output file specified in the config.
-#     """
-#     from .pipeline import run_wes_pipeline
-#     print_banner()
-#     try:
-#         run_wes_pipeline(console=console, config=config)
-#     except Exception as e:
-#         log(console, f"✗ WES pipeline failed: {str(e)}", style="danger")
-#         sys.exit(1)
+    Args:
+        config: Path to YAML configuration file specifying input CRAMs, reference genome, and pipeline
+
+    Returns:
+        Haplotype KIV-2 copy number estimates for each sample in the input CRAMs, saved to an output file specified in the config.
+    """
+    from .pipeline_wes import run_wes_pipeline
+
+    print_banner()
+    try:
+        run_wes_pipeline(console=console, config=config, check_only=check_only)
+    except Exception as e:
+        log(console, f"✗ WES pipeline failed: {str(e)}", style="danger")
+        sys.exit(1)
 
 
 # In[2]: CLI Command for Ensuring CRAI Index
