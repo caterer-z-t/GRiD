@@ -55,10 +55,24 @@ WES_DEFAULTS = {
     "min_control_bins": 300,
     # Minimum high-variance bins that must remain after normalization.
     "min_variable_bins": 30,
-    # Warn if fewer neighbors than this are requested.
-    "min_neighbors": 100,
-    # Warn if the diploid estimates have a coefficient of variation below this.
+    # Use the distance-aware diploid estimator instead of a fixed n_nbr mean.
+    "adaptive_neighbors": True,
+    # Keep neighbors closer than this multiple of the nearest neighbor distance.
+    "neighbor_rel_cutoff": 2.0,
+    # Hard ceiling on that cutoff, as a multiple of the cohort-median nearest
+    # distance. Stops a sample that has no close match from admitting everyone.
+    "neighbor_abs_cutoff_scale": 3.0,
+    # Fewest neighbors the estimator will use. If the cutoff leaves fewer, the
+    # nearest this many are used anyway and the sample is marked low confidence.
+    "min_nbr": 10,
+    # Most neighbors the estimator will use, however many pass the cutoff.
+    "max_nbr": 300,
+    # Warn if the neighbors file holds fewer candidates than min_nbr.
+    "min_neighbors": 25,
+    # Warn if the diploid estimates have a coefficient of variation outside
+    # this band. KIV-2 diploid CN has a biological CV near 0.25.
     "min_expected_cv": 0.10,
+    "max_expected_cv": 0.60,
     # Fail (instead of warn) when a hard check does not pass.
     "strict": True,
 }
@@ -407,7 +421,180 @@ def _report_diploid(stats: dict | None, settings: dict, console=None) -> bool:
             style="warning",
         )
         healthy = False
+    elif stats["cv"] > settings["max_expected_cv"]:
+        log(
+            console,
+            f"WES QA: diploid CV {stats['cv']:.3f} is above {settings['max_expected_cv']:g}. "
+            "KIV-2 diploid copy number has a biological CV near 0.25, so estimates this "
+            "dispersed carry more normalization error than signal. The usual cause in exome "
+            "data is a denominator averaged over neighbors from more than one capture batch; "
+            "see wes.adaptive_neighbors and the neighbor cutoff settings.",
+            style="warning",
+        )
+        healthy = False
     return healthy
+
+
+# In[5b]: Distance-aware diploid estimator (WES only)
+def _load_read_counts(path: Path) -> dict[str, float]:
+    """``count_reads`` writes a header line then ``ID<TAB>count``; rows whose
+    second field will not parse (the header, and ``Error`` rows) are skipped,
+    matching ``grid.utils.compute_dipcn``."""
+    reads: dict[str, float] = {}
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            try:
+                reads[parts[0]] = float(parts[1])
+            except ValueError:
+                continue
+    return reads
+
+
+def _iter_neighbors(path: Path):
+    """Yield ``(sample_id, scale, ids, scales, dists)`` from the gzipped
+    neighbors file. ``find_neighbors.cpp`` writes complete
+    ``(id, scale, dist)`` triplets, nearest first."""
+    with open_maybe_gz(path) as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 2:
+                continue
+            try:
+                scale = float(parts[1])
+            except ValueError:
+                continue
+            ids, scales, dists = [], [], []
+            i = 2
+            while i + 2 < len(parts):
+                ids.append(parts[i])
+                for src, dest in ((parts[i + 1], scales), (parts[i + 2], dists)):
+                    try:
+                        dest.append(float(src))
+                    except ValueError:
+                        dest.append(float("nan"))
+                i += 3
+            yield parts[0], scale, ids, np.array(scales), np.array(dists)
+
+
+def compute_diploid_genotypes_wes(config: dict, console=None) -> dict | None:
+    """
+    Diploid copy number with a distance-selected denominator.
+
+    ``grid.utils.compute_dipcn`` averages the ``n_nbr`` nearest neighbors
+    whatever their distance. On whole-genome data the cohort is homogeneous
+    enough that the 300th neighbor still resembles the sample. Exome cohorts
+    are not homogeneous: capture kit and sequencing centre split them into
+    batches whose on-target read count at the target differs severalfold, and
+    a fixed count large enough to be stable reaches past the sample's own
+    batch. The denominator then averages ratios drawn from two populations and
+    the estimate is biased by whatever mixture it happened to pick up.
+
+    This estimator keeps neighbors inside a distance cutoff instead::
+
+        cutoff_i = min(rel * d_i0, abs_scale * median_j(d_j0))
+
+    where ``d_i0`` is the sample's nearest-neighbor distance. The first term
+    adapts to local density; the second stops a sample with no close match
+    from admitting the whole cohort. A sample left with fewer than ``min_nbr``
+    neighbors falls back to its ``min_nbr`` nearest and is marked low
+    confidence rather than dropped, so coverage is unchanged.
+
+    Writes the same ``ID value`` format as the shared estimator (so
+    ``hi_inference`` is unaffected) plus a sibling ``*.qc.tsv`` recording the
+    cutoff, the neighbor count used and the low-confidence flag.
+    """
+    settings = _wes_settings(config)
+    paths = _paths(config)
+    rel = float(settings["neighbor_rel_cutoff"])
+    abs_scale = float(settings["neighbor_abs_cutoff_scale"])
+    min_nbr = int(settings["min_nbr"])
+    max_nbr = int(settings["max_nbr"])
+
+    for key in ("counts", "neighbors"):
+        if not paths[key].exists():
+            log(console, f"WES diploid: {paths[key]} not found.", style="danger")
+            return None
+
+    reads = _load_read_counts(paths["counts"])
+    log(console, f"Loaded raw read counts for {len(reads)} samples", style="info")
+
+    nearest = [
+        float(d[0])
+        for _, _, _, _, d in _iter_neighbors(paths["neighbors"])
+        if len(d) and np.isfinite(d[0])
+    ]
+    if not nearest:
+        log(console, "WES diploid: no usable neighbor distances.", style="danger")
+        return None
+    abs_cap = abs_scale * float(np.median(nearest))
+    log(
+        console,
+        f"Neighbor cutoff: min({rel:g} x nearest, {abs_cap:.4g}) "
+        f"[cohort-median nearest distance {np.median(nearest):.4g}]",
+        style="info",
+    )
+
+    out_file = paths["diploid"]
+    qc_file = out_file.with_suffix(".qc.tsv")
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    n_ok = n_na = n_low = 0
+    used_counts: list[int] = []
+    with open(out_file, "w") as out_f, open(qc_file, "w") as qc_f:
+        qc_f.write("sample_id\tdist_nearest\tcutoff\tn_neighbors_used\tlow_confidence\n")
+        for sid, scale, nbr_ids, nbr_scales, nbr_dists in _iter_neighbors(paths["neighbors"]):
+            ratios = np.full(len(nbr_ids), np.nan)
+            for j, (nid, nsc) in enumerate(zip(nbr_ids, nbr_scales)):
+                if nid in reads and np.isfinite(nsc) and nsc > 0:
+                    ratios[j] = reads[nid] / nsc
+            finite = np.isfinite(ratios) & np.isfinite(nbr_dists)
+
+            d0 = float(nbr_dists[0]) if len(nbr_dists) and np.isfinite(nbr_dists[0]) else np.nan
+            cutoff = min(rel * d0, abs_cap) if np.isfinite(d0) else abs_cap
+            keep = np.flatnonzero(finite & (nbr_dists <= cutoff))
+            low = keep.size < min_nbr
+            if low:  # too sparse here: fall back to the nearest min_nbr, flag it
+                keep = np.flatnonzero(finite)[:min_nbr]
+            keep = keep[:max_nbr]
+
+            if keep.size and scale > 0 and sid in reads:
+                denom = float(ratios[keep].mean())
+                if denom > 0:
+                    out_f.write(f"{sid} {(reads[sid] / scale) / denom}\n")
+                    n_ok += 1
+                    used_counts.append(int(keep.size))
+                    n_low += int(low)
+                else:
+                    out_f.write(f"{sid} NA\n")
+                    n_na += 1
+            else:
+                out_f.write(f"{sid} NA\n")
+                n_na += 1
+            qc_f.write(f"{sid}\t{d0:.6g}\t{cutoff:.6g}\t{keep.size}\t{int(low)}\n")
+
+    counts = np.array(used_counts) if used_counts else np.array([0])
+    stats = {
+        "n": n_ok,
+        "n_na": n_na,
+        "n_low_confidence": n_low,
+        "abs_cap": abs_cap,
+        "neighbors_used_median": float(np.median(counts)),
+        "neighbors_used_p5": float(np.percentile(counts, 5)),
+        "neighbors_used_p95": float(np.percentile(counts, 95)),
+    }
+    log(
+        console,
+        f"Neighbors used per sample: p5={stats['neighbors_used_p5']:.0f} "
+        f"median={stats['neighbors_used_median']:.0f} p95={stats['neighbors_used_p95']:.0f}; "
+        f"{n_low} samples fell back to the {min_nbr} nearest (low confidence)",
+        style="info",
+    )
+    log(console, f"Saved {n_ok} samples ({n_na} NA) → {out_file}", style="success")
+    log(console, f"Per-sample neighbor QC → {qc_file}", style="info")
+    return stats
 
 
 # In[6]: Step helpers
@@ -508,12 +695,23 @@ def run_wes_pipeline(console=False, config=None, check_only: bool = False, **arg
     # ── Step 5: control-bin diagnostics + normalization ───────────────────
     norm_cfg = cfg["mosdepth"]["normalize"]
     neighbors_n = int(cfg["mosdepth"]["neighbors"].get("num_neighbors", 500))
+    n_nbr = int((cfg.get("compute_diploid_genotypes") or {}).get("n_nbr", 300))
     if neighbors_n < int(settings["min_neighbors"]):
         log(
             console,
-            f"neighbors.num_neighbors={neighbors_n} is small for exome data (the diploid "
-            f"estimate divides by the mean of these neighbors, so each one adds noise). "
-            f"Use >= {settings['min_neighbors']}.",
+            f"neighbors.num_neighbors={neighbors_n} leaves fewer candidates than the "
+            f"estimator's min_nbr={settings['min_nbr']} floor. Use >= "
+            f"{settings['min_neighbors']}.",
+            style="warning",
+        )
+    if not settings["adaptive_neighbors"] and n_nbr > 100:
+        log(
+            console,
+            f"compute_diploid_genotypes.n_nbr={n_nbr} with a fixed-count denominator. Exome "
+            "cohorts separate into capture batches that differ severalfold in on-target read "
+            "count, so a large fixed n_nbr reaches past the sample's own batch and biases the "
+            "denominator toward a mixture of batches. Prefer wes.adaptive_neighbors: True, or "
+            "n_nbr <= 50.",
             style="warning",
         )
 
@@ -567,9 +765,12 @@ def run_wes_pipeline(console=False, config=None, check_only: bool = False, **arg
     # ── Step 7: diploid ───────────────────────────────────────────────────
     if (cfg.get("compute_diploid_genotypes") or {}).get("run") is True:
         _discard(paths["diploid"])
-        from .utils.compute_dipcn import compute_diploid_genotypes
+        if settings["adaptive_neighbors"]:
+            compute_diploid_genotypes_wes(cfg, console)
+        else:
+            from .utils.compute_dipcn import compute_diploid_genotypes
 
-        compute_diploid_genotypes(cfg, console)
+            compute_diploid_genotypes(cfg, console)
         _require(paths["diploid"], "compute_diploid_genotypes")
         healthy = _report_diploid(summarize_diploid(paths["diploid"]), settings, console)
         if not healthy and strict:

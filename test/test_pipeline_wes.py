@@ -249,6 +249,7 @@ def test_pipeline_blocks_haploid_when_diploid_collapsed(tmp_path):
     cfg = make_config(tmp_path)
     cfg["compute_diploid_genotypes"]["run"] = True
     cfg["compute_haploid_genotypes"]["run"] = True
+    cfg["wes"]["adaptive_neighbors"] = False  # exercising the QA gate, not the estimator
 
     def fake_diploid(config, console):
         (tmp_path / "diploid_genotypes.txt").write_text("A 1.00\nB 1.01\nC 0.99\nD 1.00\n")
@@ -264,6 +265,7 @@ def test_pipeline_runs_haploid_when_diploid_healthy(tmp_path):
     cfg = make_config(tmp_path)
     cfg["compute_diploid_genotypes"]["run"] = True
     cfg["compute_haploid_genotypes"]["run"] = True
+    cfg["wes"]["adaptive_neighbors"] = False  # exercising the QA gate, not the estimator
 
     def fake_diploid(config, console):
         (tmp_path / "diploid_genotypes.txt").write_text("A 0.5\nB 1.0\nC 1.5\nD 1.0\n")
@@ -328,3 +330,163 @@ def test_cli_wes_missing_config():
 def test_cli_wgs_is_still_registered():
     result = CliRunner().invoke(cli, ["wgs", "--help"])
     assert result.exit_code == 0
+
+
+# ── distance-aware diploid estimator ───────────────────────────────────────
+
+
+def write_estimator_inputs(tmp_path, near_ratio=100.0, far_ratio=1000.0, n_far=50):
+    """Neighbours file with a tight near cluster and a distant far cluster.
+
+    Sample S0 sits in the near cluster. A fixed-count denominator large enough
+    to reach the far cluster averages the two populations; a distance cutoff
+    should keep only the near one.
+    """
+    (tmp_path / "read_counts.txt").write_text(
+        "# chr6:1-2\n"
+        + "".join(f"N{i}\t{near_ratio * 10:.0f}\n" for i in range(20))
+        + "".join(f"F{i}\t{far_ratio * 10:.0f}\n" for i in range(n_far))
+        + "S0\t1000\n"
+    )
+    parts = ["S0", "10.0"]
+    for i in range(20):  # near: distance 0.01-0.02
+        parts += [f"N{i}", "10.0", f"{0.01 + 0.0005 * i:.4f}"]
+    for i in range(n_far):  # far: distance 1.0+
+        parts += [f"F{i}", "10.0", f"{1.0 + 0.01 * i:.4f}"]
+    nbrs = tmp_path / "neighbors.zMax2.txt.gz"
+    with gzip.open(nbrs, "wt") as f:
+        f.write("\t".join(parts) + "\n")
+    return nbrs
+
+
+def estimator_config(tmp_path, **wes):
+    cfg = make_config(tmp_path)
+    cfg["count_reads"] = {"run": False, "output_file_prefix": "read_counts"}
+    cfg["mosdepth"]["neighbors"]["output_file_prefix"] = "neighbors"
+    cfg["mosdepth"]["neighbors"]["zmax"] = 2.0
+    cfg["compute_diploid_genotypes"] = {"run": False, "output_file_prefix": "diploid_genotypes"}
+    cfg["wes"] = {**cfg["wes"], **wes}
+    return cfg
+
+
+def test_adaptive_estimator_excludes_distant_neighbours(tmp_path):
+    from grid.pipeline_wes import compute_diploid_genotypes_wes
+
+    write_estimator_inputs(tmp_path)
+    cfg = estimator_config(tmp_path, neighbor_rel_cutoff=2.0, neighbor_abs_cutoff_scale=3.0)
+    stats = compute_diploid_genotypes_wes(cfg, None)
+
+    assert stats["n"] == 1 and stats["n_na"] == 0
+    # 20 near neighbours pass; the 50 far ones must not
+    assert stats["neighbors_used_median"] == 20
+    value = float((tmp_path / "diploid_genotypes.txt").read_text().split()[1])
+    # ratio 1000/10 = 100; denominator is the near cluster's 1000/10 = 100
+    assert value == pytest.approx(1.0, rel=1e-9)
+
+
+def test_fixed_count_denominator_is_biased_by_the_far_cluster(tmp_path):
+    """The failure the adaptive rule exists to avoid."""
+    from grid.pipeline_wes import compute_diploid_genotypes_wes
+
+    write_estimator_inputs(tmp_path)
+    cfg = estimator_config(tmp_path, neighbor_rel_cutoff=1e9, neighbor_abs_cutoff_scale=1e9)
+    compute_diploid_genotypes_wes(cfg, None)
+    value = float((tmp_path / "diploid_genotypes.txt").read_text().split()[1])
+    assert value < 0.5  # denominator inflated by the far cluster
+
+
+def test_adaptive_estimator_falls_back_and_flags_low_confidence(tmp_path):
+    from grid.pipeline_wes import compute_diploid_genotypes_wes
+
+    write_estimator_inputs(tmp_path)
+    # a cutoff far tighter than any neighbour distance
+    cfg = estimator_config(tmp_path, neighbor_abs_cutoff_scale=1e-6, min_nbr=5)
+    stats = compute_diploid_genotypes_wes(cfg, None)
+
+    assert stats["n"] == 1
+    assert stats["n_low_confidence"] == 1
+    assert stats["neighbors_used_median"] == 5  # fell back to the 5 nearest
+    qc = (tmp_path / "diploid_genotypes.qc.tsv").read_text().splitlines()
+    assert qc[0].split("\t") == [
+        "sample_id",
+        "dist_nearest",
+        "cutoff",
+        "n_neighbors_used",
+        "low_confidence",
+    ]
+    assert qc[1].split("\t")[-1] == "1"
+
+
+def test_adaptive_estimator_output_format_matches_shared_estimator(tmp_path):
+    from grid.pipeline_wes import compute_diploid_genotypes_wes
+
+    write_estimator_inputs(tmp_path)
+    compute_diploid_genotypes_wes(estimator_config(tmp_path), None)
+    line = (tmp_path / "diploid_genotypes.txt").read_text().strip()
+    sample, value = line.split()
+    assert sample == "S0"
+    float(value)  # "ID value", space separated, as hi_inference expects
+
+
+def test_adaptive_estimator_missing_inputs_returns_none(tmp_path):
+    from grid.pipeline_wes import compute_diploid_genotypes_wes
+
+    assert compute_diploid_genotypes_wes(estimator_config(tmp_path), None) is None
+
+
+HEALTHY_DIPLOID = "A 0.8\nB 1.0\nC 1.2\nD 1.0\n"  # CV inside the QA band
+
+
+def test_pipeline_uses_adaptive_estimator_when_enabled(tmp_path):
+    cfg = estimator_config(tmp_path, adaptive_neighbors=True)
+    cfg["compute_diploid_genotypes"]["run"] = True
+    write_estimator_inputs(tmp_path)
+
+    def fake_wes(config, console):
+        (tmp_path / "diploid_genotypes.txt").write_text(HEALTHY_DIPLOID)
+
+    with (
+        patch("grid.pipeline_wes.compute_diploid_genotypes_wes", side_effect=fake_wes) as wes_est,
+        patch("grid.utils.compute_dipcn.compute_diploid_genotypes") as shared,
+    ):
+        run_wes_pipeline(console=False, config=write_config(tmp_path, cfg))
+    assert wes_est.called and not shared.called
+
+
+def test_pipeline_uses_shared_estimator_when_adaptive_disabled(tmp_path):
+    cfg = estimator_config(tmp_path, adaptive_neighbors=False)
+    cfg["compute_diploid_genotypes"]["run"] = True
+
+    def fake_shared(config, console):
+        (tmp_path / "diploid_genotypes.txt").write_text(HEALTHY_DIPLOID)
+
+    with (
+        patch("grid.pipeline_wes.compute_diploid_genotypes_wes") as wes_est,
+        patch(
+            "grid.utils.compute_dipcn.compute_diploid_genotypes", side_effect=fake_shared
+        ) as shared,
+    ):
+        run_wes_pipeline(console=False, config=write_config(tmp_path, cfg))
+    assert shared.called and not wes_est.called
+
+
+# ── QA band ────────────────────────────────────────────────────────────────
+
+
+def test_qa_rejects_overdispersed_diploid_estimates(tmp_path):
+    from grid.pipeline_wes import _report_diploid, _wes_settings
+
+    p = tmp_path / "dip.txt"
+    # CV ~ 1.0: far above the biological CV of KIV-2 diploid copy number
+    p.write_text("".join(f"S{i} {v}\n" for i, v in enumerate([0.2, 0.4, 1.0, 1.6, 2.8])))
+    stats = summarize_diploid(p)
+    assert stats["cv"] > 0.6
+    assert _report_diploid(stats, _wes_settings({}), None) is False
+
+
+def test_qa_accepts_realistic_dispersion(tmp_path):
+    from grid.pipeline_wes import _report_diploid, _wes_settings
+
+    p = tmp_path / "dip.txt"
+    p.write_text("".join(f"S{i} {v}\n" for i, v in enumerate([0.8, 0.9, 1.0, 1.1, 1.2])))
+    assert _report_diploid(summarize_diploid(p), _wes_settings({}), None) is True

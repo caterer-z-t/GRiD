@@ -88,3 +88,7 @@ jats/*
 # === Ignore Archive files ===
 GRiD.zip
 # git archive --format=zip --output=GRiD.zip HEAD
+
+WES_DIPLOID_BRIEF.md
+
+examples/wes/*
