@@ -28,6 +28,13 @@ normalization bins, (2) requires control bins from outside the target (e.g.
 exome capture bins on other chromosomes), (3) verifies that every step really
 produced its output instead of silently continuing on stale or missing files,
 and (4) reports QA statistics so a collapsed result is flagged immediately.
+
+It also runs Mukamel et al.'s LPA-specific exon path (``lpa_realign`` ->
+``lpa_exon_dipcn`` -> ``lpa_combine_exon1``): read pairs at the KIV repeat are
+realigned to the 7 reference repeat copies to separate exon 1A from exon 1B,
+each exon class is neighbor-normalized, and the two are combined into a diploid
+KIV-2 estimate (``dipKIV2``). These steps reuse the neighbors file from the
+generic steps and do not depend on the generic diploid estimate.
 """
 
 from __future__ import annotations
@@ -113,6 +120,12 @@ def _paths(config: dict) -> dict:
         "haploid": output_dir
         / f"{(config.get('compute_haploid_genotypes') or {}).get('output_file_prefix', 'haploid_genotypes')}.{file_type}",
         "wes_mask": output_dir / "wes_normalization_mask.bed",
+        "lpa_counts": output_dir
+        / f"{(config.get('lpa_realign') or {}).get('output_file_prefix', 'lpa_realign_counts')}.{file_type}",
+        "lpa_exon_prefix": output_dir
+        / (config.get("lpa_exon_dipcn") or {}).get("output_file_prefix", "LPA.exon"),
+        "lpa_combined": output_dir
+        / f"{(config.get('lpa_combine_exon1') or {}).get('output_file_prefix', 'LPA.diploid_KIV2')}.txt",
     }
 
 
@@ -435,6 +448,90 @@ def _report_diploid(stats: dict | None, settings: dict, console=None) -> bool:
     return healthy
 
 
+# In[5a]: LPA exon-path QA
+def summarize_realign_counts(path: Path) -> dict | None:
+    """Summary of the realign class counts (None if the file is missing)."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    from .utils.realign_lpa import load_realign_counts
+
+    counts = load_realign_counts(path)
+    n_error = 0
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == "Error":
+                n_error += 1
+    arr = np.array(list(counts.values()), dtype=float).reshape(-1, 4)
+    n = len(arr)
+    return {
+        "n": n,
+        "n_error": n_error,
+        "frac_zero_1A": float((arr[:, 3] == 0).mean()) if n else float("nan"),
+        "frac_zero_1B": float((arr[:, :3].sum(axis=1) == 0).mean()) if n else float("nan"),
+        "median_1A": float(np.median(arr[:, 3])) if n else float("nan"),
+        "median_1B": float(np.median(arr[:, :3].sum(axis=1))) if n else float("nan"),
+    }
+
+
+def _report_realign(stats: dict | None, console=None) -> bool:
+    """Log QA for the realigned class counts. Returns True if they look usable."""
+    if stats is None:
+        log(console, "LPA QA: realign counts not found.", style="warning")
+        return False
+    log(
+        console,
+        f"LPA QA: realigned {stats['n']} samples ({stats['n_error']} failed); median pairs "
+        f"1A={stats['median_1A']:.0f} 1B={stats['median_1B']:.0f}; "
+        f"{stats['frac_zero_1A']:.1%} have no 1A pairs, {stats['frac_zero_1B']:.1%} no 1B pairs",
+        style="info",
+    )
+    healthy = True
+    total = stats["n"] + stats["n_error"]
+    if total and stats["n_error"] / total > 0.05:
+        log(console, f"LPA QA: {stats['n_error']}/{total} samples failed to realign.", style="warning")
+        healthy = False
+    if stats["n"] and (stats["frac_zero_1A"] > 0.5 or stats["frac_zero_1B"] > 0.5):
+        log(
+            console,
+            "LPA QA: most samples have no read pairs for one exon class. The capture kit may not "
+            "target these exons, the CRAMs may not hold reads in chr6:160611000-160647000, or "
+            "base qualities may fall below lpa_realign.min_base_qual.",
+            style="warning",
+        )
+        healthy = False
+    return healthy
+
+
+def _report_lpa_exon(paths: dict, console=None) -> None:
+    """Re-summarize existing exon dipCN outputs (used by ``--check-only``)."""
+    from .utils.lpa_exon_dipcn import EXON_CLASSES, summarize_values
+
+    for exon in EXON_CLASSES:
+        f = Path(f"{paths['lpa_exon_prefix']}{exon}.dipCN.txt")
+        if not f.exists():
+            continue
+        vals = []
+        with open(f) as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 2 or parts[0] == "ID":
+                    continue
+                try:
+                    vals.append(float(parts[1]))
+                except ValueError:
+                    vals.append(float("nan"))
+        s = summarize_values(vals)
+        if s["n"]:
+            log(
+                console,
+                f"LPA QA: exon {exon}: n={s['n']} NA={s['n_na']} mean={s['mean']:.3f} "
+                f"sd={s['sd']:.3f} max={s['max']:.3f} n(>3)={s['n_gt3']}",
+                style="info",
+            )
+
+
 # In[5b]: Distance-aware diploid estimator (WES only)
 def _load_read_counts(path: Path) -> dict[str, float]:
     """``count_reads`` writes a header line then ``ID<TAB>count``; rows whose
@@ -663,6 +760,9 @@ def run_wes_pipeline(console=False, config=None, check_only: bool = False, **arg
     if check_only:
         diagnose_control_bins(cfg, console)
         _report_diploid(summarize_diploid(paths["diploid"]), settings, console)
+        if paths["lpa_counts"].exists():
+            _report_realign(summarize_realign_counts(paths["lpa_counts"]), console)
+            _report_lpa_exon(paths, console)
         return
 
     paths["output_dir"].mkdir(parents=True, exist_ok=True)
@@ -761,6 +861,32 @@ def run_wes_pipeline(console=False, config=None, check_only: bool = False, **arg
 
         find_neighbors(cfg, console)
         _require(paths["neighbors"], "find_neighbors")
+
+    # ── Step 6b: LPA exon 1A / 1B path (Mukamel genotyping_opt/LPA) ───────
+    if (cfg.get("lpa_realign") or {}).get("run") is True:
+        _discard(paths["lpa_counts"])
+        from .utils.realign_lpa import realign_lpa
+
+        realign_lpa(cfg, console)
+        _require(paths["lpa_counts"], "lpa_realign")
+        _report_realign(summarize_realign_counts(paths["lpa_counts"]), console)
+
+    if (cfg.get("lpa_exon_dipcn") or {}).get("run") is True:
+        exon_files = [Path(f"{paths['lpa_exon_prefix']}{e}.dipCN.txt") for e in ("1A", "1B")]
+        for f in exon_files:
+            _discard(f)
+        from .utils.lpa_exon_dipcn import compute_lpa_exon_dipcn
+
+        compute_lpa_exon_dipcn(cfg, console)
+        for f in exon_files:
+            _require(f, "lpa_exon_dipcn")
+
+    if (cfg.get("lpa_combine_exon1") or {}).get("run") is True:
+        _discard(paths["lpa_combined"])
+        from .utils.lpa_exon_dipcn import combine_exon1
+
+        combine_exon1(cfg, console)
+        _require(paths["lpa_combined"], "lpa_combine_exon1")
 
     # ── Step 7: diploid ───────────────────────────────────────────────────
     if (cfg.get("compute_diploid_genotypes") or {}).get("run") is True:

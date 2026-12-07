@@ -76,3 +76,25 @@ compute_haploid_genotypes:
   # weight_scale: 1000000   # bp half-width for distance weight
   # min_length: 0.5         # minimum IBD segment length (cM)
   # min_match: 0.70         # minimum IBD match score
+
+# ── `grid wes` only (ignored by `grid wgs`) ───────────────────────────────
+# LPA exon 1A / 1B path from Mukamel et al. 2021 (genotyping_opt/LPA). Needs a GRCh38
+# reference_genome and the neighbors file from the mosdepth steps above.
+#
+# lpa_realign:               # realign read pairs at the 7 hg38 KIV repeat copies
+#   run: True
+#   output_file_prefix: "lpa_realign_counts"
+#   min_base_qual: 25        # Phred; bases below are ignored
+#   full_weight_quals: [25, 37]  # these count fully, other bases count half
+#
+# lpa_exon_dipcn:            # neighbor-normalized diploid CN for 1A, 1B, 1B_KIV3, 1B_notKIV3
+#   run: True
+#   output_file_prefix: "LPA.exon"
+#   n_nbr: 200
+#
+# lpa_combine_exon1:         # dipKIV2 = coef_1a * dip1A + coef_1b * dip1B - offset
+#   run: True
+#   output_file_prefix: "LPA.diploid_KIV2"
+#   coef_1a: 34.9
+#   coef_1b: 5.2
+#   offset: 2.0

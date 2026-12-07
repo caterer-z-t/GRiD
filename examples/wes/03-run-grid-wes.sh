@@ -155,6 +155,32 @@ compute_haploid_genotypes:
   n_iters: 20
   method: "ibs"
 
+# LPA exon 1A / 1B path (Mukamel genotyping_opt/LPA), exome only. Realigns read pairs at
+# the 7 hg38 KIV repeat copies, neighbor-normalizes exon 1A and 1B separately and combines
+# them:  dipKIV2 = coef_1a * dip1A + coef_1b * dip1B - offset.
+# Outputs: lpa_realign_counts.txt, LPA.exon{1A,1B,1B_KIV3,1B_notKIV3}.dipCN.txt, LPA.diploid_KIV2.txt
+lpa_realign:
+  run: True
+  output_file_prefix: "lpa_realign_counts"
+  # Mukamel's base-quality rule (tuned to UK Biobank): bases below this Phred are ignored,
+  # bases at full_weight_quals count fully, all others count half.
+  min_base_qual: 25
+  full_weight_quals: [25, 37]
+
+lpa_exon_dipcn:
+  run: True
+  output_file_prefix: "LPA.exon"
+  # Mukamel used 200 with ~50,000 samples; try smaller values for ~4,000 (e.g. 50).
+  n_nbr: 200
+
+lpa_combine_exon1:
+  run: True
+  output_file_prefix: "LPA.diploid_KIV2"
+  # Fit on UK Biobank; compare dip1A / dip1B against your truth set separately.
+  coef_1a: 34.9
+  coef_1b: 5.2
+  offset: 2.0
+
 # Exome guard rails (all optional; values shown are the defaults)
 wes:
   exclude_target_from_normalization: True
