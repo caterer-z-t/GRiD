@@ -232,8 +232,9 @@ def realign_sample(
 
     try:
         records = []
-        with pysam.AlignmentFile(path, "rc" if str(path).endswith(".cram") else "rb",
-                                 reference_filename=ref_fasta) as bam:
+        with pysam.AlignmentFile(
+            path, "rc" if str(path).endswith(".cram") else "rb", reference_filename=ref_fasta
+        ) as bam:
             contig = next((c for c in _contig_candidates(chrom) if c in bam.references), chrom)
             for read in bam.fetch(contig, REGION_START - 1, REGION_END):
                 if read.flag not in PROPER_PAIR_FLAGS:
@@ -330,7 +331,9 @@ def realign_lpa(config: dict, console=None) -> Path | None:
                     if res == "Error":
                         f.write(f"{sample}\tError\n")
                     else:
-                        f.write(sample + "\t" + "\t".join(str(res[k]) for k in COUNT_COLUMNS) + "\n")
+                        f.write(
+                            sample + "\t" + "\t".join(str(res[k]) for k in COUNT_COLUMNS) + "\n"
+                        )
                 progress.advance(task)
 
     log(console, f"Realignment completed. Results written to {output_file}", style="success")

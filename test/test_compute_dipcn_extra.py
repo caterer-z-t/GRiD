@@ -2,6 +2,7 @@
 Tests for compute_diploid_cn_for_exon, write_dipcn_output, and the main
 compute_diploid_genotypes pipeline function (with file-based inputs).
 """
+
 import gzip
 import pytest
 from pathlib import Path
@@ -10,15 +11,16 @@ from grid.utils.compute_dipcn_dir.compute_diploid_cn import compute_diploid_cn_f
 from grid.utils.compute_dipcn_dir.write_dipcn_output import write_dipcn_output
 from grid.utils.compute_dipcn import load_neighbors
 
-
 # --- compute_diploid_cn_for_exon ---
+
 
 def make_counts():
     return {
         "S1": {"1B_KIV3": 100, "1B_KIV2": 50, "1B_tied": 20, "1A": 80},
-        "S2": {"1B_KIV3": 90,  "1B_KIV2": 45, "1B_tied": 15, "1A": 75},
+        "S2": {"1B_KIV3": 90, "1B_KIV2": 45, "1B_tied": 15, "1A": 75},
         "S3": {"1B_KIV3": 110, "1B_KIV2": 55, "1B_tied": 25, "1A": 85},
     }
+
 
 def make_neighbors():
     # (scale, [(nbr_id, nbr_scale, distance), ...])
@@ -28,6 +30,7 @@ def make_neighbors():
         "S3": (1.0, [("S1", 1.0, 0.2), ("S2", 1.0, 0.15)]),
     }
 
+
 def test_compute_diploid_cn_basic():
     counts = make_counts()
     neighbors = make_neighbors()
@@ -36,6 +39,7 @@ def test_compute_diploid_cn_basic():
     # With equal scales and similar counts, dipCN should be near 1.0
     for v in result.values():
         assert 0.5 < v < 2.0
+
 
 def test_compute_diploid_cn_skips_missing_sample():
     counts = {"S1": {"1B_KIV3": 100, "1B_KIV2": 50, "1B_tied": 20, "1A": 80}}
@@ -47,6 +51,7 @@ def test_compute_diploid_cn_skips_missing_sample():
     # S1 has no valid neighbors → should not appear
     assert "S1" not in result
 
+
 def test_compute_diploid_cn_zero_count_skipped():
     counts = {
         "S1": {"1B_KIV3": 0, "1B_KIV2": 0, "1B_tied": 0, "1A": 0},
@@ -56,6 +61,7 @@ def test_compute_diploid_cn_zero_count_skipped():
     result = compute_diploid_cn_for_exon(counts, neighbors, "1A")
     assert "S1" not in result  # zero count → skipped
 
+
 def test_compute_diploid_cn_n_neighbors_limit():
     counts = make_counts()
     neighbors = make_neighbors()
@@ -64,6 +70,7 @@ def test_compute_diploid_cn_n_neighbors_limit():
     result_all = compute_diploid_cn_for_exon(counts, neighbors, "1A", n_neighbors=200)
     # Both should produce results; values may differ
     assert set(result_1.keys()) == set(result_all.keys())
+
 
 def test_compute_diploid_cn_exon_types():
     counts = make_counts()
@@ -75,6 +82,7 @@ def test_compute_diploid_cn_exon_types():
 
 # --- write_dipcn_output ---
 
+
 def test_write_dipcn_output(tmp_path):
     results = {"S2": 2.5, "S1": 1.8, "S3": 3.1}
     out = tmp_path / "dipcn.tsv"
@@ -85,10 +93,12 @@ def test_write_dipcn_output(tmp_path):
     ids = [l.split("\t")[0] for l in lines[1:]]
     assert ids == sorted(results.keys())
 
+
 def test_write_dipcn_output_creates_dirs(tmp_path):
     out = tmp_path / "deep" / "dir" / "dipcn.tsv"
     write_dipcn_output({"S1": 2.0}, str(out))
     assert out.exists()
+
 
 def test_write_dipcn_output_format(tmp_path):
     out = tmp_path / "dipcn.tsv"
@@ -100,6 +110,7 @@ def test_write_dipcn_output_format(tmp_path):
 
 
 # --- compute_diploid_genotypes (main function) via temp files ---
+
 
 def test_compute_diploid_genotypes_end_to_end(tmp_path):
     """Integration test: build minimal read-counts + neighbors files and run compute_diploid_genotypes."""

@@ -146,7 +146,10 @@ def test_unsupported_cigar_op_stops_parsing_but_keeps_scores():
         ([50, 90, 90, 90, 0, 90, 90], "1B_KIV2"),
         ([0, 90, 90, 90, 0, 90, 90], "1B_tied"),
         ([50, 90, 10, 90, 50, 90, 90], "1A"),
-        ([0, 0, 90, 90, 90, 90, 90], None),  # copy 0 must be strictly best; a tie with 1A is uncounted
+        (
+            [0, 0, 90, 90, 90, 90, 90],
+            None,
+        ),  # copy 0 must be strictly best; a tie with 1A is uncounted
     ],
 )
 def test_classify_pair(scores, label):
@@ -170,7 +173,9 @@ def test_count_pairs_assigns_each_class():
     tied_ref[a4 : a4 + 320] = tied_ref[a0 : a0 + 320]
 
     records = (
-        pair(tied_ref, "p_kiv3", 0, offset=330)  # beyond the 320 identical bases; both mates < 500 bp
+        pair(
+            tied_ref, "p_kiv3", 0, offset=330
+        )  # beyond the 320 identical bases; both mates < 500 bp
         + pair(tied_ref, "p_kiv2", 4, offset=330)
         + pair(tied_ref, "p_tied", 0, offset=10)
         + pair(tied_ref, "p_1a", 2)
@@ -348,7 +353,9 @@ def test_realign_lpa_writes_counts_for_all_samples(tmp_path):
         "lpa_realign": {"run": True},
     }
     with patch.object(rl, "extract_kiv2_sequence", return_value=seq):
-        with patch.dict(sys.modules, {"pysam": fake_pysam(AlignmentFile=fake_alignment_file(reads))}):
+        with patch.dict(
+            sys.modules, {"pysam": fake_pysam(AlignmentFile=fake_alignment_file(reads))}
+        ):
             out = rl.realign_lpa(cfg, themed_console)
     lines = out.read_text().splitlines()
     assert lines[0] == "Sample\t1B_KIV3\t1B_KIV2\t1B_tied\t1A"
@@ -453,8 +460,7 @@ def lpa_config(tmp_path):
 
 def write_lpa_inputs(tmp_path):
     (tmp_path / "lpa_realign_counts.txt").write_text(
-        "Sample\t1B_KIV3\t1B_KIV2\t1B_tied\t1A\n"
-        "A\t2\t4\t2\t10\nB\t1\t2\t1\t5\nC\t4\t8\t4\t20\n"
+        "Sample\t1B_KIV3\t1B_KIV2\t1B_tied\t1A\n" "A\t2\t4\t2\t10\nB\t1\t2\t1\t5\nC\t4\t8\t4\t20\n"
     )
     write_neighbors(
         tmp_path / "ID_scale_neighbors.zMax2.txt.gz",
@@ -495,7 +501,12 @@ def test_combine_exon1_custom_coefficients(tmp_path):
     (tmp_path / "LPA.exon1A.dipCN.txt").write_text("ID dipCN\nA 1.0\n")
     (tmp_path / "LPA.exon1B.dipCN.txt").write_text("ID dipCN\nA 1.0\n")
     cfg = lpa_config(tmp_path)
-    cfg["lpa_combine_exon1"] = {"coef_1a": 10, "coef_1b": 1, "offset": 0, "output_file_prefix": "custom"}
+    cfg["lpa_combine_exon1"] = {
+        "coef_1a": 10,
+        "coef_1b": 1,
+        "offset": 0,
+        "output_file_prefix": "custom",
+    }
     combine_exon1(cfg, themed_console)
     assert (tmp_path / "custom.txt").read_text().splitlines()[1].split()[3] == "11"
 
@@ -517,7 +528,14 @@ def test_summarize_realign_counts(tmp_path):
 
 
 def test_report_realign_flags_missing_exon_classes():
-    ok = {"n": 10, "n_error": 0, "frac_zero_1A": 0.0, "frac_zero_1B": 0.0, "median_1A": 20, "median_1B": 10}
+    ok = {
+        "n": 10,
+        "n_error": 0,
+        "frac_zero_1A": 0.0,
+        "frac_zero_1B": 0.0,
+        "median_1A": 20,
+        "median_1B": 10,
+    }
     assert _report_realign(ok, None) is True
     bad = dict(ok, frac_zero_1A=0.9)
     assert _report_realign(bad, None) is False
@@ -587,9 +605,11 @@ def test_pipeline_runs_lpa_steps_in_order(tmp_path):
         lpa_exon_dipcn={"run": True, "n_nbr": 2},
         lpa_combine_exon1={"run": True},
     )
-    with patch("grid.utils.realign_lpa.realign_lpa", side_effect=fake_realign), patch.object(
-        ed, "compute_lpa_exon_dipcn", side_effect=wrap_dip
-    ), patch.object(ed, "combine_exon1", side_effect=wrap_comb):
+    with (
+        patch("grid.utils.realign_lpa.realign_lpa", side_effect=fake_realign),
+        patch.object(ed, "compute_lpa_exon_dipcn", side_effect=wrap_dip),
+        patch.object(ed, "combine_exon1", side_effect=wrap_comb),
+    ):
         run_wes_pipeline(console=None, config=cfg)
 
     assert order == ["realign", "dipcn", "combine"]

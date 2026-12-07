@@ -490,7 +490,11 @@ def _report_realign(stats: dict | None, console=None) -> bool:
     healthy = True
     total = stats["n"] + stats["n_error"]
     if total and stats["n_error"] / total > 0.05:
-        log(console, f"LPA QA: {stats['n_error']}/{total} samples failed to realign.", style="warning")
+        log(
+            console,
+            f"LPA QA: {stats['n_error']}/{total} samples failed to realign.",
+            style="warning",
+        )
         healthy = False
     if stats["n"] and (stats["frac_zero_1A"] > 0.5 or stats["frac_zero_1B"] > 0.5):
         log(

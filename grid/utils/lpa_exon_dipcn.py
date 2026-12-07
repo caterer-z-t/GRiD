@@ -145,13 +145,18 @@ def compute_lpa_exon_dipcn(config: dict, console=None) -> dict | None:
         file_type = config.get("output_file_type", "txt")
         realign = config.get("lpa_realign") or {}
         step = config.get("lpa_exon_dipcn") or {}
-        counts_file = output_dir / f"{realign.get('output_file_prefix', 'lpa_realign_counts')}.{file_type}"
+        counts_file = (
+            output_dir / f"{realign.get('output_file_prefix', 'lpa_realign_counts')}.{file_type}"
+        )
         prefix = step.get("output_file_prefix", "LPA.exon")
         n_nbr = int(step.get("n_nbr", 200))
 
         nbrs = (config.get("mosdepth") or {}).get("neighbors") or {}
         zmax = float(nbrs.get("zmax", 2.0))
-        neighbors_file = output_dir / f"{nbrs.get('output_file_prefix', 'ID_scale_neighbors')}.zMax{zmax:g}.txt.gz"
+        neighbors_file = (
+            output_dir
+            / f"{nbrs.get('output_file_prefix', 'ID_scale_neighbors')}.zMax{zmax:g}.txt.gz"
+        )
     except Exception as e:  # noqa: BLE001
         log(console, f"Config error: {e}", style="danger")
         return None
@@ -163,7 +168,11 @@ def compute_lpa_exon_dipcn(config: dict, console=None) -> dict | None:
 
     counts = load_realign_counts(counts_file)
     log(console, f"Loaded realign counts for {len(counts)} samples", style="info")
-    log(console, f"Computing exon dipCN with {n_nbr} neighbors from {neighbors_file.name}", style="info")
+    log(
+        console,
+        f"Computing exon dipCN with {n_nbr} neighbors from {neighbors_file.name}",
+        style="info",
+    )
 
     dipcn = normalize_exon_counts(counts, neighbors_file, n_nbr)
 
