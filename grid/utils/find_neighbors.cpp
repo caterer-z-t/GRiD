@@ -1,11 +1,6 @@
-// g++ -O3 -Wall -std=c++14 \
-//     find_neighbors.cpp \
-//     -I $SOFTWARE/Eagle_v2.4.1/src \
-//     -I $SOFTWARE/boost/install/include \
-//     -L $SOFTWARE/boost/install/lib \
-//     -Wl,-rpath,$SOFTWARE/boost/install/lib \
-//     -o ./find_neighbors \
-//     -lboost_iostreams -lz
+// Compilation (only needs a C++14 compiler and zlib; no Boost / Eagle):
+//   g++ -O3 -Wall -std=c++14 find_neighbors.cpp -o find_neighbors -lz
+// or simply run `make` in this directory / let GRiD build it automatically.
 
 #include <iostream>
 #include <iomanip>
@@ -15,10 +10,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 
-#include "FileUtils.cpp"
-#include "StringUtils.cpp"
-#include "Timer.cpp"
+#include "gzstream.h"
 
 using namespace std;
 
@@ -65,7 +59,7 @@ int main(int argc, char *argv[]) {
   Timer timer;
 
   // read numbers of individuals and regions
-  FileUtils::AutoGzIfstream fin; fin.openOrExit(dataFile);
+  GzIfstream fin; fin.openOrExit(dataFile);
   int N, R; fin >> N >> R; // N = 3915, R = 939
   int Nbatch = 0;
   // divide the total N by total number of batches, use the modulo as the seperator
@@ -151,10 +145,10 @@ int main(int argc, char *argv[]) {
   cout << endl << "Computed distances for " << Nbatch << " / " << N << " indivs in batch ("
        << timer.update_time() << " sec)" << endl;
 
-  char buf[200];
+  char buf[4096];
   //sprintf(buf, "ID_scale_neighbors.top%g.zMax%g.batch%d.txt.gz", fracR, zMax, b);
-  sprintf(buf, "%s.zMax%g.txt.gz", outPrefix, zMax);
-  FileUtils::AutoGzOfstream fout; fout.openOrExit(buf);
+  snprintf(buf, sizeof(buf), "%s.zMax%g.txt.gz", outPrefix, zMax);
+  GzOfstream fout; fout.openOrExit(buf);
   fout << std::setprecision(2) << std::fixed;
   vector < pair <float, int> > distIDs(N); // this ID is INDEX of IDS vector
   for (int i = 0; i < Nbatch; i++) {

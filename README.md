@@ -31,6 +31,14 @@ conda activate grid-env
 pip install -e .
 ```
 
+GRiD's two C++ helpers (`normalize_mosdepth`, `find_neighbors`) need only a C++14 compiler and zlib (both are in `env.yaml`; on a cluster `module load gcc` is enough). They are **compiled automatically for your machine the first time they are used** — no prebuilt binaries are shipped, so there is nothing to break when moving between clusters. To build ahead of time (e.g. on a login node before submitting jobs):
+
+```bash
+make -C grid/utils            # or: python -c "from grid.utils.build_cpp import ensure_executable as e; e('find_neighbors'); e('normalize_mosdepth')"
+```
+
+Override with `GRID_NORMALIZE_MOSDEPTH_BIN` / `GRID_FIND_NEIGHBORS_BIN`, or set `GRID_BIN_DIR` to choose where binaries are cached (default `~/.cache/grid/bin` if `grid/utils/` is read-only).
+
 ---
 
 ## Quick Start

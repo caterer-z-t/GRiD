@@ -1,12 +1,6 @@
-// Compilation:
-// g++ -O3 -Wall -std=c++14 \
-//     normalize_mosdepth.cpp \
-//     -I $SOFTWARE/Eagle_v2.4.1/src \
-//     -I $SOFTWARE/boost/install/include \
-//     -L $SOFTWARE/boost/install/lib \
-//     -Wl,-rpath,$SOFTWARE/boost/install/lib \
-//     -o ./normalize_mosdepth \
-//     -lboost_iostreams -lz
+// Compilation (only needs a C++14 compiler and zlib; no Boost / Eagle):
+//   g++ -O3 -Wall -std=c++14 normalize_mosdepth.cpp -o normalize_mosdepth -lz
+// or simply run `make` in this directory / let GRiD build it automatically.
 
 #include <iostream>
 #include <iomanip>
@@ -16,12 +10,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <set>
 
-#include "FileUtils.cpp"
-#include "StringUtils.cpp"
-#include "Timer.cpp"
+#include "gzstream.h"
 
 using namespace std;
 
@@ -42,7 +35,7 @@ int main(int argc, char* argv[]) {
   string output_gz = argv[5];
 
   Timer timer;
-  FileUtils::AutoGzIfstream fin;
+  GzIfstream fin;
 
   /***** 1. DECIDE WHICH REGIONS TO EXTRACT *****/
   long long R = 0; // number of regions
@@ -254,7 +247,7 @@ int main(int argc, char* argv[]) {
   float scale = (sigma2ratioMedian > 0) ? (1.0f / sqrtf(sigma2ratioMedian / ratioMult)) : 1.0f;
 
   /***** 5. WRITE OUTPUT *****/
-  FileUtils::AutoGzOfstream fout;
+  GzOfstream fout;
   fout.openOrExit(output_gz.c_str());
   fout << std::setprecision(3) << std::fixed;
 

@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 
+from .build_cpp import ensure_executable
 from .utils import log
 
 
@@ -43,7 +44,7 @@ def find_neighbors(config, console=None):
         output_file = output_dir / f"{output_prefix}.zMax{zmax:g}.txt.gz"
 
         # Path to compiled executable
-        exe = Path(__file__).parent / "find_neighbors"
+        exe = None  # resolved/built below by ensure_executable()
 
         # Optional parameters for the C++ executable
         N_OUTPUT = int(neighbors_cfg.get("num_neighbors", 500))
@@ -55,14 +56,9 @@ def find_neighbors(config, console=None):
         return
 
     # Sanity checks
-    if not exe.exists():
-        log(
-            console,
-            f"Executable not found: {exe}\n"
-            "Please compile find_neighbors.cpp and place the binary at "
-            f"{exe}",
-            style="danger",
-        )
+    exe = ensure_executable("find_neighbors", console)
+    if exe is None:
+        log(console, "Could not obtain a working find_neighbors executable.", style="danger")
         return
 
     if not input_file.exists():
