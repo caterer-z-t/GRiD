@@ -321,6 +321,11 @@ conda<span class="w"> </span>activate<span class="w"> </span>grid-env
 pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.
 </pre></div>
 </div>
+<p>GRiD’s two C++ helpers (<code class="docutils literal notranslate"><span class="pre">normalize_mosdepth</span></code>, <code class="docutils literal notranslate"><span class="pre">find_neighbors</span></code>) need only a C++14 compiler and zlib (both are in <code class="docutils literal notranslate"><span class="pre">env.yaml</span></code>; on a cluster <code class="docutils literal notranslate"><span class="pre">module</span> <span class="pre">load</span> <span class="pre">gcc</span></code> is enough). They are <strong>compiled automatically for your machine the first time they are used</strong> — no prebuilt binaries are shipped, so there is nothing to break when moving between clusters. To build ahead of time (e.g. on a login node before submitting jobs):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>make<span class="w"> </span>-C<span class="w"> </span>grid/utils<span class="w">            </span><span class="c1"># or: python -c &quot;from grid.utils.build_cpp import ensure_executable as e; e(&#39;find_neighbors&#39;); e(&#39;normalize_mosdepth&#39;)&quot;</span>
+</pre></div>
+</div>
+<p>Override with <code class="docutils literal notranslate"><span class="pre">GRID_NORMALIZE_MOSDEPTH_BIN</span></code> / <code class="docutils literal notranslate"><span class="pre">GRID_FIND_NEIGHBORS_BIN</span></code>, or set <code class="docutils literal notranslate"><span class="pre">GRID_BIN_DIR</span></code> to choose where binaries are cached (default <code class="docutils literal notranslate"><span class="pre">~/.cache/grid/bin</span></code> if <code class="docutils literal notranslate"><span class="pre">grid/utils/</span></code> is read-only).</p>
 </section>
 <hr class="docutils" />
 <section id="quick-start">
