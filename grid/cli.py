@@ -71,6 +71,28 @@ def print_version_and_exit(value):
 
 # In[2]: Whole Genome VNTR Copy Number Estimation Command
 @cli.command()
+def build():
+    """
+    Compile GRiD's C++ helpers (normalize_mosdepth, find_neighbors) for this machine.
+
+    Needs a C++14 compiler and zlib (conda: `conda install cxx-compiler zlib`;
+    clusters: usually `module load gcc`). Safe to re-run; working binaries are kept.
+    """
+    from .utils.build_cpp import ensure_executable
+
+    failed = []
+    for name in ("normalize_mosdepth", "find_neighbors"):
+        exe = ensure_executable(name, console)
+        if exe is None:
+            failed.append(name)
+        else:
+            log(console, f"✓ {name}: {exe}", style="success")
+    if failed:
+        log(console, f"✗ Could not build: {', '.join(failed)}", style="danger")
+        sys.exit(1)
+
+
+@cli.command()
 @click.argument("config", type=click.Path(exists=True))
 def WGS(config):
     """

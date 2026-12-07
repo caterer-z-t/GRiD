@@ -57,6 +57,10 @@ if ! command -v grid &>/dev/null; then
     exit 1
 fi
 
+# Compile the C++ helpers (normalize_mosdepth, find_neighbors) for this cluster.
+# Needs g++ + zlib: `module load gcc` here if your cluster does not provide one by default.
+grid build || { echo "ERROR: could not build GRiD C++ helpers (need g++ and zlib)."; exit 1; }
+
 # --- Check for IBS output from stage 2 (optional — diploid-only if absent) ---
 IBS_OUTPUT="$DATA_DIR/ibs_neighbors_chr${CHR}.tsv.gz"
 HAPLOID_RUN="False"

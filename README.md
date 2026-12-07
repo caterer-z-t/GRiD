@@ -17,27 +17,42 @@ The *LPA* KIV-2 repeat is one of the largest and most structurally complex VNTRs
 
 ## Installation
 
-Requires Python ≥ 3.8 and [`mosdepth`](https://github.com/brentp/mosdepth) available on your `PATH`.
+**Requirements:** Python ≥ 3.8, [`mosdepth`](https://github.com/brentp/mosdepth) on your `PATH`, and — for the two C++ helpers — a **C++14 compiler and zlib**.
+
+### 1. Create the environment and install GRiD
 
 ```bash
 git clone https://github.com/caterer-z-t/GRiD.git
 cd GRiD
 
-# Create environment
-conda env create -f env.yaml
+conda env create -f env.yaml -n grid-env   # includes mosdepth, a C++ compiler and zlib
 conda activate grid-env
 
-# Install
 pip install -e .
 ```
 
-GRiD's two C++ helpers (`normalize_mosdepth`, `find_neighbors`) need only a C++14 compiler and zlib (both are in `env.yaml`; on a cluster `module load gcc` is enough). They are **compiled automatically for your machine the first time they are used** — no prebuilt binaries are shipped, so there is nothing to break when moving between clusters. To build ahead of time (e.g. on a login node before submitting jobs):
+### 2. Build the C++ helpers (required, once per machine)
+
+GRiD's `normalize_mosdepth` and `find_neighbors` steps are C++ programs. **`pip install` does not build them, and no prebuilt binaries are shipped** (a binary compiled on one cluster usually fails on another). Compile them on the machine where you will run GRiD:
 
 ```bash
-make -C grid/utils            # or: python -c "from grid.utils.build_cpp import ensure_executable as e; e('find_neighbors'); e('normalize_mosdepth')"
+grid build
 ```
 
-Override with `GRID_NORMALIZE_MOSDEPTH_BIN` / `GRID_FIND_NEIGHBORS_BIN`, or set `GRID_BIN_DIR` to choose where binaries are cached (default `~/.cache/grid/bin` if `grid/utils/` is read-only).
+Run this on a login node *before* submitting jobs. It is safe to re-run. If you skip it, GRiD builds the helpers automatically the first time a pipeline reaches them, but doing it up front gives a clear error if something is missing and avoids many parallel jobs compiling at once.
+
+**No compiler?** If `grid build` reports that no C++ compiler or `zlib.h` was found:
+
+| Where | Fix |
+|---|---|
+| Inside the conda env | `conda install -c conda-forge cxx-compiler zlib` (already in `env.yaml`) |
+| HPC cluster | `module load gcc` (then re-run `grid build`) |
+| Ubuntu / Debian | `sudo apt install g++ zlib1g-dev` |
+| macOS | `xcode-select --install` |
+
+Equivalent manual build: `make -C grid/utils`.
+
+**Advanced:** set `GRID_NORMALIZE_MOSDEPTH_BIN` / `GRID_FIND_NEIGHBORS_BIN` to use your own binaries, or `GRID_BIN_DIR` to choose where built binaries are stored (default: `grid/utils/`, falling back to `~/.cache/grid/bin` if that is read-only).
 
 ---
 
