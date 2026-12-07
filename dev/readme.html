@@ -309,23 +309,53 @@
 <hr class="docutils" />
 <section id="installation">
 <h3>Installation<a class="headerlink" href="#installation" title="Link to this heading">¶</a></h3>
-<p>Requires Python ≥ 3.8 and <a class="reference external" href="https://github.com/brentp/mosdepth"><code class="docutils literal notranslate"><span class="pre">mosdepth</span></code></a> available on your <code class="docutils literal notranslate"><span class="pre">PATH</span></code>.</p>
+<p><strong>Requirements:</strong> Python ≥ 3.8, <a class="reference external" href="https://github.com/brentp/mosdepth"><code class="docutils literal notranslate"><span class="pre">mosdepth</span></code></a> on your <code class="docutils literal notranslate"><span class="pre">PATH</span></code>, and — for the two C++ helpers — a <strong>C++14 compiler and zlib</strong>.</p>
+<section id="create-the-environment-and-install-grid">
+<h4>1. Create the environment and install GRiD<a class="headerlink" href="#create-the-environment-and-install-grid" title="Link to this heading">¶</a></h4>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/caterer-z-t/GRiD.git
 <span class="nb">cd</span><span class="w"> </span>GRiD
 
-<span class="c1"># Create environment</span>
-conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>env.yaml
+conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>env.yaml<span class="w"> </span>-n<span class="w"> </span>grid-env<span class="w">   </span><span class="c1"># includes mosdepth, a C++ compiler and zlib</span>
 conda<span class="w"> </span>activate<span class="w"> </span>grid-env
 
-<span class="c1"># Install</span>
 pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.
 </pre></div>
 </div>
-<p>GRiD’s two C++ helpers (<code class="docutils literal notranslate"><span class="pre">normalize_mosdepth</span></code>, <code class="docutils literal notranslate"><span class="pre">find_neighbors</span></code>) need only a C++14 compiler and zlib (both are in <code class="docutils literal notranslate"><span class="pre">env.yaml</span></code>; on a cluster <code class="docutils literal notranslate"><span class="pre">module</span> <span class="pre">load</span> <span class="pre">gcc</span></code> is enough). They are <strong>compiled automatically for your machine the first time they are used</strong> — no prebuilt binaries are shipped, so there is nothing to break when moving between clusters. To build ahead of time (e.g. on a login node before submitting jobs):</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>make<span class="w"> </span>-C<span class="w"> </span>grid/utils<span class="w">            </span><span class="c1"># or: python -c &quot;from grid.utils.build_cpp import ensure_executable as e; e(&#39;find_neighbors&#39;); e(&#39;normalize_mosdepth&#39;)&quot;</span>
+</section>
+<section id="build-the-c-helpers-required-once-per-machine">
+<h4>2. Build the C++ helpers (required, once per machine)<a class="headerlink" href="#build-the-c-helpers-required-once-per-machine" title="Link to this heading">¶</a></h4>
+<p>GRiD’s <code class="docutils literal notranslate"><span class="pre">normalize_mosdepth</span></code> and <code class="docutils literal notranslate"><span class="pre">find_neighbors</span></code> steps are C++ programs. <strong><code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span></code> does not build them, and no prebuilt binaries are shipped</strong> (a binary compiled on one cluster usually fails on another). Compile them on the machine where you will run GRiD:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>grid<span class="w"> </span>build
 </pre></div>
 </div>
-<p>Override with <code class="docutils literal notranslate"><span class="pre">GRID_NORMALIZE_MOSDEPTH_BIN</span></code> / <code class="docutils literal notranslate"><span class="pre">GRID_FIND_NEIGHBORS_BIN</span></code>, or set <code class="docutils literal notranslate"><span class="pre">GRID_BIN_DIR</span></code> to choose where binaries are cached (default <code class="docutils literal notranslate"><span class="pre">~/.cache/grid/bin</span></code> if <code class="docutils literal notranslate"><span class="pre">grid/utils/</span></code> is read-only).</p>
+<p>Run this on a login node <em>before</em> submitting jobs. It is safe to re-run. If you skip it, GRiD builds the helpers automatically the first time a pipeline reaches them, but doing it up front gives a clear error if something is missing and avoids many parallel jobs compiling at once.</p>
+<p><strong>No compiler?</strong> If <code class="docutils literal notranslate"><span class="pre">grid</span> <span class="pre">build</span></code> reports that no C++ compiler or <code class="docutils literal notranslate"><span class="pre">zlib.h</span></code> was found:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Where</p></th>
+<th class="head"><p>Fix</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Inside the conda env</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">conda</span> <span class="pre">install</span> <span class="pre">-c</span> <span class="pre">conda-forge</span> <span class="pre">cxx-compiler</span> <span class="pre">zlib</span></code> (already in <code class="docutils literal notranslate"><span class="pre">env.yaml</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>HPC cluster</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">module</span> <span class="pre">load</span> <span class="pre">gcc</span></code> (then re-run <code class="docutils literal notranslate"><span class="pre">grid</span> <span class="pre">build</span></code>)</p></td>
+</tr>
+<tr class="row-even"><td><p>Ubuntu / Debian</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">apt</span> <span class="pre">install</span> <span class="pre">g++</span> <span class="pre">zlib1g-dev</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>macOS</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">xcode-select</span> <span class="pre">--install</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Equivalent manual build: <code class="docutils literal notranslate"><span class="pre">make</span> <span class="pre">-C</span> <span class="pre">grid/utils</span></code>.</p>
+<p><strong>Advanced:</strong> set <code class="docutils literal notranslate"><span class="pre">GRID_NORMALIZE_MOSDEPTH_BIN</span></code> / <code class="docutils literal notranslate"><span class="pre">GRID_FIND_NEIGHBORS_BIN</span></code> to use your own binaries, or <code class="docutils literal notranslate"><span class="pre">GRID_BIN_DIR</span></code> to choose where built binaries are stored (default: <code class="docutils literal notranslate"><span class="pre">grid/utils/</span></code>, falling back to <code class="docutils literal notranslate"><span class="pre">~/.cache/grid/bin</span></code> if that is read-only).</p>
+</section>
 </section>
 <hr class="docutils" />
 <section id="quick-start">
@@ -552,7 +582,11 @@ grid<span class="w"> </span>wes<span class="w"> </span>my_config.yaml<span class
             <ul>
 <li><a class="reference internal" href="#">Welcome to GRiD’s documentation!</a><ul>
 <li><a class="reference internal" href="#grid-genomic-repeat-inference-from-depth">GRiD — Genomic Repeat inference from Depth</a><ul>
-<li><a class="reference internal" href="#installation">Installation</a></li>
+<li><a class="reference internal" href="#installation">Installation</a><ul>
+<li><a class="reference internal" href="#create-the-environment-and-install-grid">1. Create the environment and install GRiD</a></li>
+<li><a class="reference internal" href="#build-the-c-helpers-required-once-per-machine">2. Build the C++ helpers (required, once per machine)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#quick-start">Quick Start</a></li>
 <li><a class="reference internal" href="#pipeline">Pipeline</a></li>
 <li><a class="reference internal" href="#configuration">Configuration</a></li>

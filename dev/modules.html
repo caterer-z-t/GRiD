@@ -310,6 +310,15 @@
 <dd><p>Show the GRiD version</p>
 </dd></dl>
 
+<section id="grid-build">
+<h4>build<a class="headerlink" href="#grid-build" title="Link to this heading">¶</a></h4>
+<p>Compile GRiD’s C++ helpers (normalize_mosdepth, find_neighbors) for this machine.</p>
+<p>Needs a C++14 compiler and zlib (conda: <cite>conda install cxx-compiler zlib</cite>;
+clusters: usually <cite>module load gcc</cite>). Safe to re-run; working binaries are kept.</p>
+<div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>grid<span class="w"> </span>build<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
+</pre></div>
+</div>
+</section>
 <section id="grid-wes">
 <h4>wes<a class="headerlink" href="#grid-wes" title="Link to this heading">¶</a></h4>
 <p>Whole Exome Sequencing (WES) pipeline for estimating LPA KIV-2 copy numbers.</p>
@@ -453,6 +462,7 @@ output, and reports QA on the diploid estimates.</p>
 <li><a class="reference internal" href="#">API Reference</a><ul>
 <li><a class="reference internal" href="#command-line-interface">Command-Line Interface</a><ul>
 <li><a class="reference internal" href="#grid">grid</a><ul>
+<li><a class="reference internal" href="#grid-build">build</a></li>
 <li><a class="reference internal" href="#grid-wes">wes</a></li>
 <li><a class="reference internal" href="#grid-wgs">wgs</a></li>
 </ul>
