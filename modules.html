@@ -310,6 +310,45 @@
 <dd><p>Show the GRiD version</p>
 </dd></dl>
 
+<section id="grid-build">
+<h4>build<a class="headerlink" href="#grid-build" title="Link to this heading">¶</a></h4>
+<p>Compile GRiD’s C++ helpers (normalize_mosdepth, find_neighbors) for this machine.</p>
+<p>Needs a C++14 compiler and zlib (conda: <cite>conda install cxx-compiler zlib</cite>;
+clusters: usually <cite>module load gcc</cite>). Safe to re-run; working binaries are kept.</p>
+<div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>grid<span class="w"> </span>build<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
+</pre></div>
+</div>
+</section>
+<section id="grid-wes">
+<h4>wes<a class="headerlink" href="#grid-wes" title="Link to this heading">¶</a></h4>
+<p>Whole Exome Sequencing (WES) pipeline for estimating LPA KIV-2 copy numbers.</p>
+<p>Unlike the WGS pipeline, this masks the target window out of the depth-scale and
+neighbor bins, requires control bins from outside the target, verifies each step’s
+output, and reports QA on the diploid estimates.</p>
+<dl class="simple">
+<dt>Args:</dt><dd><p>config: Path to YAML configuration file specifying input CRAMs, reference genome, and pipeline</p>
+</dd>
+<dt>Returns:</dt><dd><p>Haplotype KIV-2 copy number estimates for each sample in the input CRAMs, saved to an output file specified in the config.</p>
+</dd>
+</dl>
+<div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>grid<span class="w"> </span>wes<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>CONFIG
+</pre></div>
+</div>
+<p class="rubric">Options</p>
+<dl class="std option">
+<dt class="sig sig-object std" id="cmdoption-grid-wes-check-only">
+<span class="sig-name descname"><span class="pre">--check-only</span></span><span class="sig-prename descclassname"></span><a class="headerlink" href="#cmdoption-grid-wes-check-only" title="Link to this definition">¶</a></dt>
+<dd><p>Run only the normalization-bin diagnostics and diploid QA on existing outputs.</p>
+</dd></dl>
+
+<p class="rubric">Arguments</p>
+<dl class="std option">
+<dt class="sig sig-object std" id="cmdoption-grid-wes-arg-CONFIG">
+<span class="sig-name descname"><span class="pre">CONFIG</span></span><span class="sig-prename descclassname"></span><a class="headerlink" href="#cmdoption-grid-wes-arg-CONFIG" title="Link to this definition">¶</a></dt>
+<dd><p>Required argument</p>
+</dd></dl>
+
+</section>
 <section id="grid-wgs">
 <h4>wgs<a class="headerlink" href="#grid-wgs" title="Link to this heading">¶</a></h4>
 <p>Whole Genome Sequencing (WGS) pipeline for estimating LPA KIV-2 copy numbers.</p>
@@ -423,6 +462,8 @@
 <li><a class="reference internal" href="#">API Reference</a><ul>
 <li><a class="reference internal" href="#command-line-interface">Command-Line Interface</a><ul>
 <li><a class="reference internal" href="#grid">grid</a><ul>
+<li><a class="reference internal" href="#grid-build">build</a></li>
+<li><a class="reference internal" href="#grid-wes">wes</a></li>
 <li><a class="reference internal" href="#grid-wgs">wgs</a></li>
 </ul>
 </li>

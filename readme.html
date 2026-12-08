@@ -309,18 +309,53 @@
 <hr class="docutils" />
 <section id="installation">
 <h3>Installation<a class="headerlink" href="#installation" title="Link to this heading">¶</a></h3>
-<p>Requires Python ≥ 3.8 and <a class="reference external" href="https://github.com/brentp/mosdepth"><code class="docutils literal notranslate"><span class="pre">mosdepth</span></code></a> available on your <code class="docutils literal notranslate"><span class="pre">PATH</span></code>.</p>
+<p><strong>Requirements:</strong> Python ≥ 3.8, <a class="reference external" href="https://github.com/brentp/mosdepth"><code class="docutils literal notranslate"><span class="pre">mosdepth</span></code></a> on your <code class="docutils literal notranslate"><span class="pre">PATH</span></code>, and — for the two C++ helpers — a <strong>C++14 compiler and zlib</strong>.</p>
+<section id="create-the-environment-and-install-grid">
+<h4>1. Create the environment and install GRiD<a class="headerlink" href="#create-the-environment-and-install-grid" title="Link to this heading">¶</a></h4>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/caterer-z-t/GRiD.git
 <span class="nb">cd</span><span class="w"> </span>GRiD
 
-<span class="c1"># Create environment</span>
-conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>env.yaml
+conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>env.yaml<span class="w"> </span>-n<span class="w"> </span>grid-env<span class="w">   </span><span class="c1"># includes mosdepth, a C++ compiler and zlib</span>
 conda<span class="w"> </span>activate<span class="w"> </span>grid-env
 
-<span class="c1"># Install</span>
 pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.
 </pre></div>
 </div>
+</section>
+<section id="build-the-c-helpers-required-once-per-machine">
+<h4>2. Build the C++ helpers (required, once per machine)<a class="headerlink" href="#build-the-c-helpers-required-once-per-machine" title="Link to this heading">¶</a></h4>
+<p>GRiD’s <code class="docutils literal notranslate"><span class="pre">normalize_mosdepth</span></code> and <code class="docutils literal notranslate"><span class="pre">find_neighbors</span></code> steps are C++ programs. <strong><code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span></code> does not build them, and no prebuilt binaries are shipped</strong> (a binary compiled on one cluster usually fails on another). Compile them on the machine where you will run GRiD:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>grid<span class="w"> </span>build
+</pre></div>
+</div>
+<p>Run this on a login node <em>before</em> submitting jobs. It is safe to re-run. If you skip it, GRiD builds the helpers automatically the first time a pipeline reaches them, but doing it up front gives a clear error if something is missing and avoids many parallel jobs compiling at once.</p>
+<p><strong>No compiler?</strong> If <code class="docutils literal notranslate"><span class="pre">grid</span> <span class="pre">build</span></code> reports that no C++ compiler or <code class="docutils literal notranslate"><span class="pre">zlib.h</span></code> was found:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Where</p></th>
+<th class="head"><p>Fix</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Inside the conda env</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">conda</span> <span class="pre">install</span> <span class="pre">-c</span> <span class="pre">conda-forge</span> <span class="pre">cxx-compiler</span> <span class="pre">zlib</span></code> (already in <code class="docutils literal notranslate"><span class="pre">env.yaml</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>HPC cluster</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">module</span> <span class="pre">load</span> <span class="pre">gcc</span></code> (then re-run <code class="docutils literal notranslate"><span class="pre">grid</span> <span class="pre">build</span></code>)</p></td>
+</tr>
+<tr class="row-even"><td><p>Ubuntu / Debian</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">apt</span> <span class="pre">install</span> <span class="pre">g++</span> <span class="pre">zlib1g-dev</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>macOS</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">xcode-select</span> <span class="pre">--install</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Equivalent manual build: <code class="docutils literal notranslate"><span class="pre">make</span> <span class="pre">-C</span> <span class="pre">grid/utils</span></code>.</p>
+<p><strong>Advanced:</strong> set <code class="docutils literal notranslate"><span class="pre">GRID_NORMALIZE_MOSDEPTH_BIN</span></code> / <code class="docutils literal notranslate"><span class="pre">GRID_FIND_NEIGHBORS_BIN</span></code> to use your own binaries, or <code class="docutils literal notranslate"><span class="pre">GRID_BIN_DIR</span></code> to choose where built binaries are stored (default: <code class="docutils literal notranslate"><span class="pre">grid/utils/</span></code>, falling back to <code class="docutils literal notranslate"><span class="pre">~/.cache/grid/bin</span></code> if that is read-only).</p>
+</section>
 </section>
 <hr class="docutils" />
 <section id="quick-start">
@@ -334,6 +369,12 @@ pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </s
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>grid<span class="w"> </span>wgs<span class="w"> </span>my_config.yaml
 </pre></div>
 </div>
+<p>Run the whole-exome (WES) pipeline instead:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>grid<span class="w"> </span>wes<span class="w"> </span>my_config.yaml
+grid<span class="w"> </span>wes<span class="w"> </span>my_config.yaml<span class="w"> </span>--check-only<span class="w">   </span><span class="c1"># diagnose existing outputs without recomputing</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">grid</span> <span class="pre">wes</span></code> uses the same steps but masks the target window out of the depth-scale and neighbor bins, requires control bins from outside the target (exome capture bins on other chromosomes), checks that every step wrote its output, and QA-checks the diploid estimates before haplotype inference. It also runs Mukamel et al.’s LPA exon path, which gives a more specific diploid KIV-2 estimate than the generic window count: <code class="docutils literal notranslate"><span class="pre">lpa_realign</span></code> realigns read pairs at the 7 hg38 KIV repeat copies to separate exon 1A from exon 1B reads (a Python port of <code class="docutils literal notranslate"><span class="pre">realign.cpp</span></code>; it needs a GRCh38 <code class="docutils literal notranslate"><span class="pre">reference_genome</span></code>), <code class="docutils literal notranslate"><span class="pre">lpa_exon_dipcn</span></code> neighbor-normalizes each exon class, and <code class="docutils literal notranslate"><span class="pre">lpa_combine_exon1</span></code> writes <code class="docutils literal notranslate"><span class="pre">LPA.diploid_KIV2.txt</span></code> (<code class="docutils literal notranslate"><span class="pre">ID</span> <span class="pre">dip1A</span> <span class="pre">dip1B</span> <span class="pre">dipKIV2</span></code>, with <code class="docutils literal notranslate"><span class="pre">dipKIV2</span> <span class="pre">=</span> <span class="pre">34.9*dip1A</span> <span class="pre">+</span> <span class="pre">5.2*dip1B</span> <span class="pre">-</span> <span class="pre">2</span></code>). Each step has its own <code class="docutils literal notranslate"><span class="pre">run:</span></code> flag (see <code class="docutils literal notranslate"><span class="pre">grid/example_config.yaml</span></code>); the 34.9 / 5.2 weights and the base-quality thresholds were fit on UK Biobank and are configurable. An optional <code class="docutils literal notranslate"><span class="pre">wes:</span></code> section tunes the guard rails; see <a class="reference external" href="https://github.com/caterer-z-t/GRiD/tree/main/examples/wes"><code class="docutils literal notranslate"><span class="pre">examples/wes/</span></code></a> for the 1000 Genomes exome scripts.</p>
 <p>See <a class="reference external" href="https://github.com/caterer-z-t/GRiD/tree/main/grid/example_config.yaml"><code class="docutils literal notranslate"><span class="pre">grid/example_config.yaml</span></code></a> for a fully annotated configuration reference.</p>
 </section>
 <hr class="docutils" />
@@ -541,7 +582,11 @@ pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </s
             <ul>
 <li><a class="reference internal" href="#">Welcome to GRiD’s documentation!</a><ul>
 <li><a class="reference internal" href="#grid-genomic-repeat-inference-from-depth">GRiD — Genomic Repeat inference from Depth</a><ul>
-<li><a class="reference internal" href="#installation">Installation</a></li>
+<li><a class="reference internal" href="#installation">Installation</a><ul>
+<li><a class="reference internal" href="#create-the-environment-and-install-grid">1. Create the environment and install GRiD</a></li>
+<li><a class="reference internal" href="#build-the-c-helpers-required-once-per-machine">2. Build the C++ helpers (required, once per machine)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#quick-start">Quick Start</a></li>
 <li><a class="reference internal" href="#pipeline">Pipeline</a></li>
 <li><a class="reference internal" href="#configuration">Configuration</a></li>
