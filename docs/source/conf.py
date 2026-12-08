@@ -20,9 +20,9 @@ if _ver != "1.0.0":
     print(f"Building documentation for GRiD version {_ver}")
     _ver = "1.0.0"
 
-project = 'GRiD'
-copyright = '2026, Zachary Caterer'
-author = 'Zachary Caterer'
+project = "GRiD"
+copyright = "2026, Zachary Caterer"
+author = "Zachary Caterer"
 release = _ver
 
 # -- General configuration ---------------------------------------------------
@@ -35,45 +35,43 @@ extensions = [
     "sphinx.ext.mathjax",
     "sphinxcontrib.bibtex",
     "sphinx_click",
-    "sphinx_copybutton"
+    "sphinx_copybutton",
 ]
 
 myst_enable_extensions = [
-    "dollarmath",   # enables $...$ and $$...$$ math syntax in .md files
-    "amsmath",      # enables \begin{equation} ... \end{equation} environments
+    "dollarmath",  # enables $...$ and $$...$$ math syntax in .md files
+    "amsmath",  # enables \begin{equation} ... \end{equation} environments
 ]
 
-source_suffix = {
-    '.rst': 'restructuredtext',
-    '.md': 'markdown'
-}
+source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 
 bibtex_bibfiles = ["../../paper.bib"]
 
 # -- Paths ---------------------------------------------------------------
 import os
 import sys
-sys.path.insert(0, os.path.abspath('../..'))
+
+sys.path.insert(0, os.path.abspath("../.."))
 
 # -- Autodoc options -----------------------------------------------------
 autodoc_default_options = {
-    'members': True,           # Document all members (functions, classes)
-    'undoc-members': True,     # Include members without docstrings
-    'private-members': True,   # Include _private members
-    'special-members': True,   # Include __special__ methods
-    'show-inheritance': True,  # Show class inheritance
+    "members": True,  # Document all members (functions, classes)
+    "undoc-members": True,  # Include members without docstrings
+    "private-members": True,  # Include _private members
+    "special-members": True,  # Include __special__ methods
+    "show-inheritance": True,  # Show class inheritance
 }
 
-autodoc_typehints = 'description'  # Show type hints in description
+autodoc_typehints = "description"  # Show type hints in description
 
-templates_path = ['_templates']
+templates_path = ["_templates"]
 exclude_patterns = []
 
 # -- Options for HTML output -------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
-html_theme = 'furo'
-html_static_path = ['_static']
+html_theme = "furo"
+html_static_path = ["_static"]
 html_logo = "../../assets/grid_logo.png"
 html_favicon = "_static/favicon.ico"
 

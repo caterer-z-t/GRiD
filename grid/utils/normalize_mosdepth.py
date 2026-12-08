@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 
+from .build_cpp import ensure_executable
 from .utils import log
 
 
@@ -54,7 +55,7 @@ def normalize_mosdepth(config, console=None):
         max_depth = normalize_cfg.get("max_depth", 100.0)
 
         # Path to the compiled executable — lives in grid/utils/
-        exe = Path(__file__).parent / "normalize_mosdepth"
+        exe = None  # resolved/built below by ensure_executable()
 
     except KeyError as e:
         log(console, f"Config error — missing required key: {e}", style="danger")
@@ -64,14 +65,9 @@ def normalize_mosdepth(config, console=None):
         return
 
     # Sanity checks
-    if not exe.exists():
-        log(
-            console,
-            f"Executable not found: {exe}\n"
-            "Please compile normalize_mosdepth.cpp and place the binary at "
-            f"{exe}",
-            style="danger",
-        )
+    exe = ensure_executable("normalize_mosdepth", console)
+    if exe is None:
+        log(console, "Could not obtain a working normalize_mosdepth executable.", style="danger")
         return
 
     if not combined_bins_gz.exists():

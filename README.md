@@ -17,19 +17,42 @@ The *LPA* KIV-2 repeat is one of the largest and most structurally complex VNTRs
 
 ## Installation
 
-Requires Python ≥ 3.8 and [`mosdepth`](https://github.com/brentp/mosdepth) available on your `PATH`.
+**Requirements:** Python ≥ 3.8, [`mosdepth`](https://github.com/brentp/mosdepth) on your `PATH`, and — for the two C++ helpers — a **C++14 compiler and zlib**.
+
+### 1. Create the environment and install GRiD
 
 ```bash
 git clone https://github.com/caterer-z-t/GRiD.git
 cd GRiD
 
-# Create environment
-conda env create -f env.yaml
+conda env create -f env.yaml -n grid-env   # includes mosdepth, a C++ compiler and zlib
 conda activate grid-env
 
-# Install
 pip install -e .
 ```
+
+### 2. Build the C++ helpers (required, once per machine)
+
+GRiD's `normalize_mosdepth` and `find_neighbors` steps are C++ programs. **`pip install` does not build them, and no prebuilt binaries are shipped** (a binary compiled on one cluster usually fails on another). Compile them on the machine where you will run GRiD:
+
+```bash
+grid build
+```
+
+Run this on a login node *before* submitting jobs. It is safe to re-run. If you skip it, GRiD builds the helpers automatically the first time a pipeline reaches them, but doing it up front gives a clear error if something is missing and avoids many parallel jobs compiling at once.
+
+**No compiler?** If `grid build` reports that no C++ compiler or `zlib.h` was found:
+
+| Where | Fix |
+|---|---|
+| Inside the conda env | `conda install -c conda-forge cxx-compiler zlib` (already in `env.yaml`) |
+| HPC cluster | `module load gcc` (then re-run `grid build`) |
+| Ubuntu / Debian | `sudo apt install g++ zlib1g-dev` |
+| macOS | `xcode-select --install` |
+
+Equivalent manual build: `make -C grid/utils`.
+
+**Advanced:** set `GRID_NORMALIZE_MOSDEPTH_BIN` / `GRID_FIND_NEIGHBORS_BIN` to use your own binaries, or `GRID_BIN_DIR` to choose where built binaries are stored (default: `grid/utils/`, falling back to `~/.cache/grid/bin` if that is read-only).
 
 ---
 
@@ -47,6 +70,15 @@ Run the full WGS pipeline:
 ```bash
 grid wgs my_config.yaml
 ```
+
+Run the whole-exome (WES) pipeline instead:
+
+```bash
+grid wes my_config.yaml
+grid wes my_config.yaml --check-only   # diagnose existing outputs without recomputing
+```
+
+`grid wes` uses the same steps but masks the target window out of the depth-scale and neighbor bins, requires control bins from outside the target (exome capture bins on other chromosomes), checks that every step wrote its output, and QA-checks the diploid estimates before haplotype inference. It also runs Mukamel et al.'s LPA exon path, which gives a more specific diploid KIV-2 estimate than the generic window count: `lpa_realign` realigns read pairs at the 7 hg38 KIV repeat copies to separate exon 1A from exon 1B reads (a Python port of `realign.cpp`; it needs a GRCh38 `reference_genome`), `lpa_exon_dipcn` neighbor-normalizes each exon class, and `lpa_combine_exon1` writes `LPA.diploid_KIV2.txt` (`ID dip1A dip1B dipKIV2`, with `dipKIV2 = 34.9*dip1A + 5.2*dip1B - 2`). Each step has its own `run:` flag (see `grid/example_config.yaml`); the 34.9 / 5.2 weights and the base-quality thresholds were fit on UK Biobank and are configurable. An optional `wes:` section tunes the guard rails; see [`examples/wes/`](https://github.com/caterer-z-t/GRiD/tree/main/examples/wes) for the 1000 Genomes exome scripts.
 
 See [`grid/example_config.yaml`](https://github.com/caterer-z-t/GRiD/tree/main/grid/example_config.yaml) for a fully annotated configuration reference.
 

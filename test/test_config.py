@@ -31,11 +31,14 @@ def minimal_config(tmp_path):
 
 # --- _get_nested ---
 
+
 def test_get_nested_simple():
     assert _get_nested({"a": {"b": 1}}, "a", "b") == 1
 
+
 def test_get_nested_missing():
     assert _get_nested({"a": {}}, "a", "b") is None
+
 
 def test_get_nested_top_missing():
     assert _get_nested({}, "x") is None
@@ -43,13 +46,16 @@ def test_get_nested_top_missing():
 
 # --- _is_enabled ---
 
+
 def test_is_enabled_true():
     cfg = {"mosdepth": {"run": True}}
     assert _is_enabled(cfg, ("mosdepth",)) is True
 
+
 def test_is_enabled_false():
     cfg = {"mosdepth": {"run": False}}
     assert _is_enabled(cfg, ("mosdepth",)) is False
+
 
 def test_is_enabled_missing():
     assert _is_enabled({}, ("mosdepth",)) is False
@@ -57,11 +63,13 @@ def test_is_enabled_missing():
 
 # --- validate_top_level ---
 
+
 def test_validate_top_level_ok(tmp_path):
     cfg = minimal_config(tmp_path)
     errors, warnings = [], []
     validate_top_level(cfg, errors, warnings)
     assert errors == []
+
 
 def test_validate_top_level_missing_field(tmp_path):
     cfg = minimal_config(tmp_path)
@@ -70,12 +78,14 @@ def test_validate_top_level_missing_field(tmp_path):
     validate_top_level(cfg, errors, warnings)
     assert any("chrom" in e for e in errors)
 
+
 def test_validate_top_level_wrong_type(tmp_path):
     cfg = minimal_config(tmp_path)
     cfg["threads"] = "four"
     errors, warnings = [], []
     validate_top_level(cfg, errors, warnings)
     assert any("threads" in e for e in errors)
+
 
 def test_validate_top_level_missing_file(tmp_path):
     cfg = minimal_config(tmp_path)
@@ -87,6 +97,7 @@ def test_validate_top_level_missing_file(tmp_path):
 
 # --- validate_steps (only runs checks for enabled steps) ---
 
+
 def test_validate_steps_skips_disabled(tmp_path):
     cfg = minimal_config(tmp_path)
     # mosdepth.normalize not enabled → no error even if repeat_mask_file missing
@@ -94,12 +105,14 @@ def test_validate_steps_skips_disabled(tmp_path):
     validate_steps(cfg, errors, warnings)
     assert errors == []
 
+
 def test_validate_steps_required_field_missing(tmp_path):
     cfg = minimal_config(tmp_path)
     cfg["count_reads"] = {"run": True}  # flags is required but absent
     errors, warnings = [], []
     validate_steps(cfg, errors, warnings)
     assert any("flags" in e for e in errors)
+
 
 def test_validate_steps_warns_on_default(tmp_path):
     cfg = minimal_config(tmp_path)
@@ -112,9 +125,11 @@ def test_validate_steps_warns_on_default(tmp_path):
 
 # --- error_check_config ---
 
+
 def test_error_check_config_valid(tmp_path):
     cfg = minimal_config(tmp_path)
     error_check_config(cfg, console=None)  # should not raise
+
 
 def test_error_check_config_raises_on_error(tmp_path):
     cfg = minimal_config(tmp_path)

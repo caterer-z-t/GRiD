@@ -88,3 +88,10 @@ jats/*
 # === Ignore Archive files ===
 GRiD.zip
 # git archive --format=zip --output=GRiD.zip HEAD
+
+WES_DIPLOID_BRIEF.md
+
+examples/wes/*
+# === Compiled C++ helpers (built per-machine by GRiD; never commit binaries) ===
+grid/utils/normalize_mosdepth
+grid/utils/find_neighbors
