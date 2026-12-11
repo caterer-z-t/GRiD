@@ -88,3 +88,22 @@ def test_gz_roundtrip_through_tools(tmp_path, monkeypatch):
     assert res.returncode == 0, res.stdout + res.stderr
     lines = gzip.open(out, "rt").read().splitlines()
     assert len(lines) == 2 + n
+
+
+def test_loader_failure_exit_1_is_not_runnable(tmp_path):
+    """A binary that dies in the dynamic loader (exit 1, e.g. GLIBCXX not found) must be
+    rejected -- exit status 1 is also what the real tools return for 'no arguments'."""
+    fake = tmp_path / "fake"
+    fake.write_text(
+        "#!/bin/sh\necho \"fake: /lib64/libstdc++.so.6: version `GLIBCXX_3.4.32' "
+        'not found" >&2\nexit 1\n'
+    )
+    fake.chmod(0o755)
+    assert build_cpp._runs(fake) is False
+
+
+def test_usage_message_is_runnable(tmp_path):
+    ok = tmp_path / "ok"
+    ok.write_text("#!/bin/sh\necho 'Usage: ok <args>' >&2\nexit 1\n")
+    ok.chmod(0o755)
+    assert build_cpp._runs(ok) is True

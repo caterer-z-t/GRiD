@@ -25,6 +25,8 @@ from .utils import log
 SRC_DIR = Path(__file__).parent
 HEADER = SRC_DIR / "gzstream.h"
 _CACHE = {}
+# text each helper prints when run with no arguments (proves it actually started)
+_USAGE_MARKERS = ("Usage:", "arguments required")
 
 
 def _cache_dir() -> Path:
@@ -45,8 +47,10 @@ def _runs(exe: Path) -> bool:
         r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return False
-    # 126/127 = could not execute / shared library not found; negative = killed by signal
-    return r.returncode not in (126, 127) and r.returncode >= 0
+    # A dynamic-loader failure (e.g. "GLIBCXX_3.4.32 not found") also exits with status 1,
+    # so the exit code alone is not enough: require the tool's own usage message.
+    out = (r.stdout or "") + (r.stderr or "")
+    return r.returncode == 1 and any(m in out for m in _USAGE_MARKERS)
 
 
 def _find_compiler():
@@ -77,11 +81,22 @@ def _compile(name: str, out: Path, console=None) -> bool:
     # build to a temp file then rename, so concurrent jobs never see a partial binary
     fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=out.parent)
     os.close(fd)
-    cmd = cxx + ["-O3", "-std=c++14", f"-I{SRC_DIR}", str(src), "-o", tmp, "-lz"]
-    log(console, f"Building {name} for this machine: {' '.join(cmd)}", style="info")
+    base = cxx + ["-O3", "-std=c++14", f"-I{SRC_DIR}", str(src), "-o", tmp]
+    # Prefer linking libstdc++/libgcc statically: the binary then runs even when the job's
+    # environment has an older system libstdc++ than the compiler used to build it
+    # (the classic "GLIBCXX_3.4.xx not found" failure on clusters). Fall back if unsupported.
+    attempts = [
+        base + ["-static-libstdc++", "-static-libgcc", "-lz"],
+        base + ["-lz"],
+    ]
+    r = None
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode != 0:
+        for cmd in attempts:
+            log(console, f"Building {name} for this machine: {' '.join(cmd)}", style="info")
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode == 0:
+                break
+        if r is None or r.returncode != 0:
             log(
                 console,
                 f"Compiling {name} failed (exit {r.returncode}). Is zlib's development "
